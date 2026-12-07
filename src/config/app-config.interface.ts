@@ -54,6 +54,8 @@ export interface AppConfig {
   logger: {
     level: Level | 'silent';
     memUsage: boolean;
+    // How often to log the process's memory breakdown. 0 turns it off.
+    memoryLogIntervalMs: number;
   };
   rateLimit: {
     windowMs: number;

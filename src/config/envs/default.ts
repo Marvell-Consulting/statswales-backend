@@ -47,7 +47,8 @@ export const getDefaultConfig = (): AppConfig => {
     },
     logger: {
       level: (process.env.LOG_LEVEL as Level) || 'info',
-      memUsage: process.env.MEM_USAGE ? process.env.MEM_USAGE.toLowerCase() == 'true' : false
+      memUsage: process.env.MEM_USAGE ? process.env.MEM_USAGE.toLowerCase() == 'true' : false,
+      memoryLogIntervalMs: parseInt(process.env.MEMORY_LOG_INTERVAL_MS || '300000', 10)
     },
     rateLimit: {
       windowMs: 60000,
