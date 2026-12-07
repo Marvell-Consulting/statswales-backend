@@ -6,12 +6,11 @@ describe('getDuckDBMemoryUsage', () => {
     await ensureWorkerDataSources();
   });
 
-  test('returns undefined before DuckDB has started, and does not start it', async () => {
+  // One test, so the check before DuckDB starts can't run after another test has started it.
+  test("returns undefined until DuckDB has started, then reports DuckDB's memory", async () => {
     expect(await getDuckDBMemoryUsage()).toBeUndefined();
     expect(await getDuckDBMemoryUsage()).toBeUndefined();
-  });
 
-  test("reports DuckDB's memory once it has started", async () => {
     const { duckdb, releaseDuckDB } = await acquireDuckDB();
     try {
       await duckdb.run('CREATE TEMP TABLE memory_check AS SELECT range AS n FROM range(100000);');

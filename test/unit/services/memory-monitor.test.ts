@@ -14,9 +14,11 @@ import { logMemoryUsage, startMemoryMonitor, stopMemoryMonitor } from '../../../
 const mockGetDuckDBMemoryUsage = getDuckDBMemoryUsage as jest.MockedFunction<typeof getDuckDBMemoryUsage>;
 const MIB = 1024 * 1024;
 
+// Enough microtask turns for a tick's logMemoryUsage, catch and finally to settle.
 const flushPromises = async (): Promise<void> => {
-  await Promise.resolve();
-  await Promise.resolve();
+  for (let i = 0; i < 10; i++) {
+    await Promise.resolve();
+  }
 };
 
 describe('memory monitor', () => {
@@ -86,9 +88,44 @@ describe('memory monitor', () => {
       await flushPromises();
       expect(mockLogger.info).toHaveBeenCalledTimes(2);
 
-      jest.advanceTimersByTime(2000);
+      jest.advanceTimersByTime(1000);
+      await flushPromises();
+      jest.advanceTimersByTime(1000);
       await flushPromises();
       expect(mockLogger.info).toHaveBeenCalledTimes(4);
+    });
+
+    test('does nothing, and warns, when the interval is not a number', async () => {
+      jest.useFakeTimers();
+
+      startMemoryMonitor(Number.NaN);
+      jest.advanceTimersByTime(10000);
+      await flushPromises();
+
+      expect(mockLogger.info).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('not a number'));
+    });
+
+    test('skips a tick while the previous one is still running', async () => {
+      jest.useFakeTimers();
+      let finishRead: (value: undefined) => void = () => undefined;
+      mockGetDuckDBMemoryUsage.mockReturnValue(
+        new Promise((resolve) => {
+          finishRead = resolve;
+        })
+      );
+
+      startMemoryMonitor(1000);
+      jest.advanceTimersByTime(3000);
+      await flushPromises();
+      expect(mockGetDuckDBMemoryUsage).toHaveBeenCalledTimes(1);
+
+      // once the slow read finishes, the next tick runs again
+      finishRead(undefined);
+      await flushPromises();
+      jest.advanceTimersByTime(1000);
+      await flushPromises();
+      expect(mockGetDuckDBMemoryUsage).toHaveBeenCalledTimes(2);
     });
 
     test('does nothing when the interval is 0', async () => {

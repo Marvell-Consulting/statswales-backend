@@ -9,6 +9,7 @@ const MIB = 1024 * 1024;
 const toMiB = (bytes: number): number => Math.round(bytes / MIB);
 
 let timer: NodeJS.Timeout | undefined;
+let inFlight = false;
 
 // Logs where this process's memory is: the JavaScript heap, memory held outside it, and DuckDB's own share. Comparing
 // these with rss over a replica's life shows which of them grows.
@@ -40,12 +41,26 @@ export async function logMemoryUsage(): Promise<void> {
   );
 }
 
+// Skips a tick while the previous one is still running, so a slow DuckDB read can't pile up connections.
 const logSafely = (): void => {
-  logMemoryUsage().catch((err) => logger.warn(err, 'Could not log memory usage'));
+  if (inFlight) {
+    return;
+  }
+  inFlight = true;
+  logMemoryUsage()
+    .catch((err) => logger.warn(err, 'Could not log memory usage'))
+    .finally(() => {
+      inFlight = false;
+    });
 };
 
-// An interval of 0 or less turns the monitor off. The timer is unref'd so it never keeps the process alive.
+// An interval of 0 or less turns the monitor off. A value that isn't a number would make setInterval fire every
+// millisecond, so it turns the monitor off too. The timer is unref'd so it never keeps the process alive.
 export function startMemoryMonitor(intervalMs: number): void {
+  if (!Number.isFinite(intervalMs)) {
+    logger.warn(`Memory log interval is not a number (${intervalMs}), so memory usage won't be logged`);
+    return;
+  }
   if (intervalMs <= 0 || timer) {
     return;
   }
