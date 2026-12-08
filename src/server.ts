@@ -7,6 +7,7 @@ import { logger } from './utils/logger';
 import { initPassport } from './middleware/passport-auth';
 import { dbManager } from './db/database-manager';
 import { markStartupComplete, markStartupPending, retryWhileDatabaseUnreachable } from './utils/startup';
+import { startMemoryMonitor } from './services/memory-monitor';
 
 // Without these, an unawaited promise rejection (e.g. an abandoned pg pool acquisition)
 // terminates the process under Node's default --unhandled-rejections=throw, with no log
@@ -55,6 +56,7 @@ async function start(): Promise<void> {
   await dbManager.initEntitySubscriber();
   await initPassport();
   markStartupComplete();
+  startMemoryMonitor(config.logger.memoryLogIntervalMs);
 
   logger.info(
     { event: 'app_boot', gitSha: config.build.gitSha, appEnv: config.env, port: PORT },

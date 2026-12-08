@@ -92,6 +92,30 @@ export interface DuckDBHandle {
 const { maxConcurrency } = config.duckdb;
 const semaphore = new Semaphore(maxConcurrency);
 
+export interface DuckDBMemoryUsage {
+  memoryBytes: number;
+  temporaryStorageBytes: number;
+}
+
+// DuckDB's own account of the memory and temporary disk it holds. Returns undefined until a pivot or upload has
+// started DuckDB, so reporting never starts it. Doesn't take a slot from the semaphore, so a busy replica still reports.
+export async function getDuckDBMemoryUsage(): Promise<DuckDBMemoryUsage | undefined> {
+  if (!duckDBInstance) {
+    return undefined;
+  }
+
+  const conn = await duckDBInstance.connect();
+  try {
+    const result = await conn.runAndReadAll(
+      'SELECT sum(memory_usage_bytes)::BIGINT, sum(temporary_storage_bytes)::BIGINT FROM duckdb_memory();'
+    );
+    const [memory, temporaryStorage] = result.getRows()[0] ?? [];
+    return { memoryBytes: Number(memory ?? 0), temporaryStorageBytes: Number(temporaryStorage ?? 0) };
+  } finally {
+    conn.disconnectSync();
+  }
+}
+
 export async function acquireDuckDB(): Promise<DuckDBHandle> {
   logger.debug(`Acquiring DuckDB connection (${maxConcurrency - semaphore.getValue()}/${maxConcurrency} in use)`);
   const [, release] = await semaphore.acquire();
