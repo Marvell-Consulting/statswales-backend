@@ -54,7 +54,8 @@
     "minimatch": "^10.2.5",
     "test-exclude": {
       "minimatch": "^3.1.5"
-    }
+    },
+    "cross-spawn": "^7.1.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
