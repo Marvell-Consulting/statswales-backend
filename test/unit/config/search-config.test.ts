@@ -46,7 +46,15 @@ describe('search config', () => {
     expect(getDefaultConfig().search.modelTimeoutMs).toBe(800);
   });
 
-  it.each(['soon', '100ms', '-5', '0', '1.5', ''])(
+  it.each([
+    ['0800', 800],
+    [' 250 ', 250]
+  ])('reads a timeout setting of "%s" as %d ms', (value, expected) => {
+    process.env.SEARCH_MODEL_TIMEOUT_MS = value;
+    expect(getDefaultConfig().search.modelTimeoutMs).toBe(expected);
+  });
+
+  it.each(['soon', '100ms', '-5', '0', '000', '1.5', ''])(
     'falls back to the default timeout when the timeout setting is "%s", which is not a whole positive number',
     (value) => {
       process.env.SEARCH_MODEL_TIMEOUT_MS = value;

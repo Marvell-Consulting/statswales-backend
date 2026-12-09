@@ -10,9 +10,13 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 2500;
 const DEFAULT_MODEL_TIMEOUT_MS = 500;
 
-// a whole number above zero, or the fallback for anything else (such as '100ms', '-5' or '1.5')
-const parsePositiveInt = (value: string | undefined, fallback: number): number =>
-  value && /^[1-9]\d*$/.test(value.trim()) ? parseInt(value, 10) : fallback;
+// a whole number above zero (leading zeros allowed), or the fallback for anything else, such as '100ms',
+// '-5', '0' or '1.5'
+const parsePositiveInt = (value: string | undefined, fallback: number): number => {
+  const trimmed = value?.trim() ?? '';
+  const parsed = /^\d+$/.test(trimmed) ? parseInt(trimmed, 10) : 0;
+  return parsed > 0 ? parsed : fallback;
+};
 
 export const getDefaultConfig = (): AppConfig => {
   return {
