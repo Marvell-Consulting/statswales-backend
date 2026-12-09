@@ -56,6 +56,7 @@ import { SearchMode } from '../enums/search-mode';
 import { DatasetListItemDTO } from '../dtos/dataset-list-item-dto';
 import { ResultsetWithCount } from '../interfaces/resultset-with-count';
 import { SearchLogRepository } from '../repositories/search-log';
+import { SmartSearchService } from '../services/smart-search';
 import { QueryStoreDto } from '../dtos/query-store-dto';
 import { dbManager } from '../db/database-manager';
 import { METADATA_TABLE_NAME } from '../services/cube-builder';
@@ -608,6 +609,10 @@ export const searchPublishedDatasets = async (req: Request, res: Response, next:
 
       case SearchMode.Fuzzy:
         results = await PublishedDatasetRepository.searchFuzzy(locale, keywords, pageNumber, pageSize);
+        break;
+
+      case SearchMode.Smart:
+        results = await SmartSearchService.search(locale, keywords, pageNumber, pageSize);
         break;
 
       default:

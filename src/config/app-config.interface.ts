@@ -118,13 +118,24 @@ export interface AppConfig {
   cube_builder: {
     preserve_failed: boolean;
   };
+  // smart search features, each off unless its environment variable is exactly 'true' (see SmartSearchService)
+  search: {
+    wordForms: boolean;
+    bothLanguages: boolean;
+    spelling: boolean;
+    languageNotice: boolean;
+    filterValues: boolean;
+    meaning: boolean;
+    modelServiceUrl: string;
+    modelTimeoutMs: number;
+  };
 }
 
 // list any optional leaf properties here so we can ignore missing values when we check the config on boot.
 // matched against the final segment of the config path (eg. 'session.redisUrl' -> 'redisUrl'), never as a
 // substring, so this must only ever contain full property names.
 // it would be nice to get them directly from the interface, but interfaces are compile-time only
-export const optionalProperties = ['redisUrl', 'redisPassword', 'bypassToken', 'dbStatsKey'];
+export const optionalProperties = ['redisUrl', 'redisPassword', 'bypassToken', 'dbStatsKey', 'modelServiceUrl'];
 
 // config blocks that hold real secrets/credentials which are only exercised once the corresponding auth
 // provider or storage backend is actually selected. They can legitimately be left unset in any

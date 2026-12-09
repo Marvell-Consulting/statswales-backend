@@ -8,6 +8,15 @@ import { Locale } from '../../enums/locale';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 2500;
+const DEFAULT_MODEL_TIMEOUT_MS = 500;
+
+// a whole number above zero (leading zeros allowed), or the fallback for anything else, such as '100ms',
+// '-5', '0' or '1.5'
+const parsePositiveInt = (value: string | undefined, fallback: number): number => {
+  const trimmed = value?.trim() ?? '';
+  const parsed = /^\d+$/.test(trimmed) ? parseInt(trimmed, 10) : 0;
+  return parsed > 0 ? parsed : fallback;
+};
 
 export const getDefaultConfig = (): AppConfig => {
   return {
@@ -122,6 +131,16 @@ export const getDefaultConfig = (): AppConfig => {
     },
     cube_builder: {
       preserve_failed: false
+    },
+    search: {
+      wordForms: process.env.SEARCH_WORD_FORMS === 'true',
+      bothLanguages: process.env.SEARCH_BOTH_LANGUAGES === 'true',
+      spelling: process.env.SEARCH_SPELLING === 'true',
+      languageNotice: process.env.SEARCH_LANGUAGE_NOTICE === 'true',
+      filterValues: process.env.SEARCH_FILTER_VALUES === 'true',
+      meaning: process.env.SEARCH_MEANING === 'true',
+      modelServiceUrl: process.env.SEARCH_MODEL_SERVICE_URL || '',
+      modelTimeoutMs: parsePositiveInt(process.env.SEARCH_MODEL_TIMEOUT_MS, DEFAULT_MODEL_TIMEOUT_MS)
     }
   };
 };
