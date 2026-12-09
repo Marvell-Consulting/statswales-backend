@@ -31,6 +31,9 @@ npm run migration:run
 
 # seed the db
 npm run seed:required
+
+# load the Welsh word forms that smart search uses
+npm run search:load-words
 ```
 
 ## Running the service

@@ -1,4 +1,6 @@
+import { getCIConfig } from '../../../src/config/envs/ci';
 import { getDefaultConfig } from '../../../src/config/envs/default';
+import { getLocalConfig } from '../../../src/config/envs/local';
 
 const FLAG_ENV_VARS = {
   wordForms: 'SEARCH_WORD_FORMS',
@@ -61,4 +63,12 @@ describe('search config', () => {
       expect(getDefaultConfig().search.modelTimeoutMs).toBe(500);
     }
   );
+
+  it.each([
+    ['local development', getLocalConfig],
+    ['CI', getCIConfig]
+  ])('turns word forms on for %s, whatever the environment says', (_name, getConfig) => {
+    process.env.SEARCH_WORD_FORMS = 'false';
+    expect(getConfig().search.wordForms).toBe(true);
+  });
 });

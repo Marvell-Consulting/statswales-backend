@@ -64,6 +64,10 @@ export function getCIConfig(): AppConfig {
     duckdb: {
       threads: 2,
       memory: '256MB'
+    },
+    // the smart search features built so far are always on here, so they are developed and tested with them
+    search: {
+      wordForms: true
     }
   });
 }

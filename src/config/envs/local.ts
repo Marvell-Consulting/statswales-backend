@@ -59,6 +59,10 @@ export function getLocalConfig(): AppConfig {
     },
     cube_builder: {
       preserve_failed: process.env.CUBE_BUILDER_PRESERVE_FAILED === 'true' || false
+    },
+    // the smart search features built so far are always on here, so they are developed and tested with them
+    search: {
+      wordForms: true
     }
   });
 }
