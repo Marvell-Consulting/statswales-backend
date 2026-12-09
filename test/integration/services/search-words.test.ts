@@ -7,18 +7,7 @@ import JSZip from 'jszip';
 import { dbManager } from '../../../src/db/database-manager';
 import { loadWelshWordForms } from '../../../src/services/search-words';
 import { ensureWorkerDataSources } from '../../helpers/reset-database';
-
-const FIXTURE = path.join(__dirname, '../../fixtures/search/lecsicon-fixture.txt');
-
-// the lexicon is published as a zip holding lecsicon_cc0.txt and NOTICE.txt, so the fixtures are zipped the same way
-const zipLexicon = async (dir: string, name: string, text: string | Buffer): Promise<string> => {
-  const zip = new JSZip();
-  zip.file('lecsicon_cc0.txt', text);
-  zip.file('NOTICE.txt', 'fixture');
-  const file = path.join(dir, name);
-  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
-  return file;
-};
+import { LEXICON_FIXTURE as FIXTURE, zipLexicon } from '../../helpers/zip-lexicon';
 
 type WordFormRow = { form: string; base: string; pos: string };
 

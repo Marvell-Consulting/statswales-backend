@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import request from 'supertest';
 
 import app from '../../../../src/app';
@@ -14,6 +18,8 @@ import { ensureWorkerDataSources, resetDatabase } from '../../../helpers/reset-d
 import { getTestUser, getTestUserGroup } from '../../../helpers/get-test-user';
 import { seedPublishedDataset } from '../../../helpers/seed-published-dataset';
 import BlobStorage from '../../../../src/services/blob-storage';
+import { loadWelshWordForms } from '../../../../src/services/search-words';
+import { LEXICON_FIXTURE, zipLexicon } from '../../../helpers/zip-lexicon';
 
 jest.mock('../../../../src/services/blob-storage');
 BlobStorage.prototype.listFiles = jest.fn().mockReturnValue([]);
@@ -35,6 +41,9 @@ const DT_BUSES = '22222222-2222-4222-8322-bbbbbbbbbbbb';
 const DS_WELSH_ONLY = '33333333-3333-4333-8333-333333331113';
 const REV_WELSH_ONLY = '33333333-3333-4333-8333-aaaaaaaaaa13';
 const DT_WELSH_ONLY = '33333333-3333-4333-8333-bbbbbbbbbb13';
+
+type SearchBody = { data: { id: string; match_title: string; match_summary: string }[]; count: number };
+const idsOf = (body: SearchBody): string[] => body.data.map((d) => d.id);
 
 describe('Consumer V2 — GET /v2/search', () => {
   beforeAll(async () => {
@@ -74,6 +83,15 @@ describe('Consumer V2 — GET /v2/search', () => {
       title: { en: 'Generic population data', cy: 'Ffwlbriwlsyn poblogaeth' },
       summary: { en: 'Population counts by year', cy: 'Cyfrifon poblogaeth yn ôl blwyddyn' }
     });
+
+    // the word forms smart search uses, from a small fixture loaded the same way as the full lexicon
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-test-'));
+    try {
+      const zip = await zipLexicon(dir, 'lexicon.zip', fs.readFileSync(LEXICON_FIXTURE));
+      await loadWelshWordForms(zip, { minRows: 10 });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }, 120_000);
 
   describe('validation', () => {
@@ -157,6 +175,7 @@ describe('Consumer V2 — GET /v2/search', () => {
       ['bus', 'en'],
       ['Ffwlbriwlsyn', 'cy'],
       ['deintyddol', 'cy'],
+      ['nghymru', 'cy'],
       ['nothing-matches-this', 'en']
     ])('returns the same results as fts for "%s" in %s', async (keywords, lang) => {
       const fts = await request(app).get('/v2/search').query({ keywords, lang, mode: SearchMode.FTS });
@@ -171,6 +190,64 @@ describe('Consumer V2 — GET /v2/search', () => {
       const [log] = await SearchLog.find({ where: { keywords: 'smart-log-keyword' } });
       expect(log?.mode).toBe(SearchMode.Smart);
     });
+  });
+
+  describe('smart mode with word forms on', () => {
+    let savedSearchConfig: typeof config.search;
+
+    const search = async (keywords: string, lang: string, mode = SearchMode.Smart): Promise<SearchBody> => {
+      const res = await request(app).get('/v2/search').query({ keywords, lang, mode });
+      expect(res.status).toBe(200);
+      return res.body as SearchBody;
+    };
+
+    beforeAll(() => {
+      savedSearchConfig = { ...config.search };
+      for (const flag of SEARCH_FLAGS) config.search[flag] = false;
+      config.search.wordForms = true;
+    });
+
+    afterAll(() => {
+      Object.assign(config.search, savedSearchConfig);
+    });
+
+    it('finds "Cymru" when the search is "nghymru", which fts does not', async () => {
+      expect(idsOf(await search('nghymru', 'cy', SearchMode.FTS))).toEqual([]);
+
+      const body = await search('nghymru', 'cy');
+      expect(idsOf(body)).toEqual([DS_DENTAL]);
+      expect(body.count).toBe(1);
+    });
+
+    it('finds a word from its mutated form', async () => {
+      expect(idsOf(await search('ddeintyddol', 'cy'))).toEqual([DS_DENTAL]);
+    });
+
+    it('highlights the form the text uses', async () => {
+      const [result] = (await search('nghymru', 'cy')).data;
+      expect(result.match_summary).toContain('<mark>Cymru</mark>');
+    });
+
+    it('keeps phrases', async () => {
+      expect(idsOf(await search('"ledled nghymru"', 'cy'))).toEqual([DS_DENTAL]);
+      expect(idsOf(await search('"misol nghymru"', 'cy'))).toEqual([]);
+    });
+
+    it('leaves out every form of an excluded word', async () => {
+      expect(idsOf(await search('nghymru -bws', 'cy'))).toEqual([DS_DENTAL]);
+      expect(idsOf(await search('nghymru -ddeintyddol', 'cy'))).toEqual([]);
+    });
+
+    it('finds nothing, without an error, for a search with no words in it', async () => {
+      expect(await search('!!!', 'cy')).toEqual({ data: [], count: 0 });
+    });
+
+    it.each(['dental', 'nghymru', 'bus'])(
+      'returns the same results as fts on the English site for "%s"',
+      async (keywords) => {
+        expect(await search(keywords, 'en')).toEqual(await search(keywords, 'en', SearchMode.FTS));
+      }
+    );
   });
 
   describe('SearchLog telemetry', () => {
