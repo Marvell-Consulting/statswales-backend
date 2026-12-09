@@ -41,6 +41,8 @@
     "seed:ci": "ts-node ./src/seeders/tests/seed.ts",
     "cleanup:old-cubes": "ts-node ./src/jobs/cleanup-old-cubes.ts",
     "cleanup:old-cubes:js": "node ./dist/jobs/cleanup-old-cubes.js",
+    "search:load-words": "ts-node ./src/jobs/load-search-words.ts",
+    "search:load-words:js": "node ./dist/jobs/load-search-words.js",
     "init:ci": "typeorm migration:run -d ./dist/db/publisher-source.js && npm run seed:required:js && node ./dist/seeders/tests/seed.js",
     "init:prod": "typeorm migration:run -d ./dist/db/publisher-source.js && npm run seed:required:js"
   },

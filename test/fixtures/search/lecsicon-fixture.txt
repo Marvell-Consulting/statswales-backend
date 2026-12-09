@@ -1,0 +1,18 @@
+﻿Cymru	Cymru	PROPN	
+Gymru	Cymru	PROPN	Mutation=SM
+Nghymru	Cymru	PROPN	Mutation=NM
+Chymru	Cymru	PROPN	Mutation=AM
+ystadegau	ystadegyn	NOUN	Number=Plur
+ystadegyn	ystadegyn	NOUN	Number=Sing
+iechyd	iechyd	NOUN	
+ddeintyddol	deintyddol	ADJ	Mutation=SM
+deintyddol	deintyddol	ADJ	
+gweithio	gweithio	VERB	VerbForm=Inf
+weithio	gweithio	VERB	Mutation=SM
+dŵr	dŵr	NOUN	
+ddŵr	dŵr	NOUN	Mutation=SM
+a	a	CONJ	
+yn	yn	ADP	
+o'r	o	ADP	
+ail-gylchu	ail-gylchu	VERB	VerbForm=Inf
+Cymru	Cymru	PROPN	
