@@ -74,7 +74,17 @@ const buildValidConfig = (env: AppEnv = AppEnv.Prod): AppConfig => ({
   },
   duckdb: { threads: 1, memory: '256MB', writeTimeOut: 150, maxConcurrency: 5 },
   clamav: { host: 'clamav', port: 3310, timeout: 60000 },
-  cube_builder: { preserve_failed: false }
+  cube_builder: { preserve_failed: false },
+  search: {
+    wordForms: false,
+    bothLanguages: false,
+    spelling: false,
+    languageNotice: false,
+    filterValues: false,
+    meaning: false,
+    modelServiceUrl: 'http://model-service',
+    modelTimeoutMs: 500
+  }
 });
 
 // checkConfig reads `config` from the module scope of `src/config` at call time, so each test loads a
@@ -247,6 +257,13 @@ describe('checkConfig', () => {
     set(config, 'session.redisUrl', undefined);
     set(config, 'session.redisPassword', undefined);
     set(config, 'rateLimit.bypassToken', undefined);
+
+    expect(() => checkConfigFor(config)()).not.toThrow();
+  });
+
+  it('does not throw when the search model service URL is blank, as environments without it leave it unset', () => {
+    const config = buildValidConfig(AppEnv.Prod);
+    set(config, 'search.modelServiceUrl', '');
 
     expect(() => checkConfigFor(config)()).not.toThrow();
   });

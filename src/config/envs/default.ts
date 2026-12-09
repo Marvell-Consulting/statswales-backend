@@ -8,6 +8,7 @@ import { Locale } from '../../enums/locale';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 2500;
+const DEFAULT_MODEL_TIMEOUT_MS = 500;
 
 export const getDefaultConfig = (): AppConfig => {
   return {
@@ -122,6 +123,16 @@ export const getDefaultConfig = (): AppConfig => {
     },
     cube_builder: {
       preserve_failed: false
+    },
+    search: {
+      wordForms: process.env.SEARCH_WORD_FORMS === 'true',
+      bothLanguages: process.env.SEARCH_BOTH_LANGUAGES === 'true',
+      spelling: process.env.SEARCH_SPELLING === 'true',
+      languageNotice: process.env.SEARCH_LANGUAGE_NOTICE === 'true',
+      filterValues: process.env.SEARCH_FILTER_VALUES === 'true',
+      meaning: process.env.SEARCH_MEANING === 'true',
+      modelServiceUrl: process.env.SEARCH_MODEL_SERVICE_URL || '',
+      modelTimeoutMs: parseInt(process.env.SEARCH_MODEL_TIMEOUT_MS || '', 10) || DEFAULT_MODEL_TIMEOUT_MS
     }
   };
 };

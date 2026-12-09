@@ -9,6 +9,7 @@ import { UserGroupRole } from '../../../../src/entities/user/user-group-role';
 import { GroupRole } from '../../../../src/enums/group-role';
 import { SearchLog } from '../../../../src/entities/search-log';
 import { SearchMode } from '../../../../src/enums/search-mode';
+import { config } from '../../../../src/config';
 import { ensureWorkerDataSources, resetDatabase } from '../../../helpers/reset-database';
 import { getTestUser, getTestUserGroup } from '../../../helpers/get-test-user';
 import { seedPublishedDataset } from '../../../helpers/seed-published-dataset';
@@ -20,6 +21,8 @@ BlobStorage.prototype.loadBuffer = jest.fn();
 
 const user: User = getTestUser('v2 search test user');
 let userGroup = getTestUserGroup('V2 Search Test Group');
+
+const SEARCH_FLAGS = ['wordForms', 'bothLanguages', 'spelling', 'languageNotice', 'filterValues', 'meaning'] as const;
 
 const DS_DENTAL = '11111111-1111-4111-8311-111111111111';
 const REV_DENTAL = '11111111-1111-4111-8311-aaaaaaaaaaaa';
@@ -134,6 +137,38 @@ describe('Consumer V2 — GET /v2/search', () => {
       expect(res.status).toBe(200);
       const ids = res.body.data.map((d: { id: string }) => d.id);
       expect(ids).not.toContain(DS_WELSH_ONLY);
+    });
+  });
+
+  describe('smart mode with every feature flag off', () => {
+    const savedSearchConfig = { ...config.search };
+
+    beforeAll(() => {
+      for (const flag of SEARCH_FLAGS) config.search[flag] = false;
+    });
+
+    afterAll(() => {
+      config.search = savedSearchConfig;
+    });
+
+    it.each([
+      ['dental', 'en'],
+      ['bus', 'en'],
+      ['Ffwlbriwlsyn', 'cy'],
+      ['deintyddol', 'cy'],
+      ['nothing-matches-this', 'en']
+    ])('returns the same results as fts for "%s" in %s', async (keywords, lang) => {
+      const fts = await request(app).get('/v2/search').query({ keywords, lang, mode: SearchMode.FTS });
+      const smart = await request(app).get('/v2/search').query({ keywords, lang, mode: SearchMode.Smart });
+
+      expect(smart.status).toBe(200);
+      expect(smart.body).toEqual(fts.body);
+    });
+
+    it('records the search as smart in the search log', async () => {
+      await request(app).get('/v2/search').query({ keywords: 'smart-log-keyword', mode: SearchMode.Smart });
+      const [log] = await SearchLog.find({ where: { keywords: 'smart-log-keyword' } });
+      expect(log?.mode).toBe(SearchMode.Smart);
     });
   });
 

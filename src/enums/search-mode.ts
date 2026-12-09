@@ -3,5 +3,6 @@ export enum SearchMode {
   BasicSplit = 'basic_split',
   FTS = 'fts',
   FTSSimple = 'fts_simple',
-  Fuzzy = 'fuzzy'
+  Fuzzy = 'fuzzy',
+  Smart = 'smart'
 }

@@ -1,0 +1,53 @@
+import { getDefaultConfig } from '../../../src/config/envs/default';
+
+const FLAG_ENV_VARS = {
+  wordForms: 'SEARCH_WORD_FORMS',
+  bothLanguages: 'SEARCH_BOTH_LANGUAGES',
+  spelling: 'SEARCH_SPELLING',
+  languageNotice: 'SEARCH_LANGUAGE_NOTICE',
+  filterValues: 'SEARCH_FILTER_VALUES',
+  meaning: 'SEARCH_MEANING'
+} as const;
+
+describe('search config', () => {
+  const savedEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...savedEnv };
+  });
+
+  it('turns every smart search feature off when no flag is set', () => {
+    for (const envVar of Object.values(FLAG_ENV_VARS)) delete process.env[envVar];
+
+    const { search } = getDefaultConfig();
+
+    for (const flag of Object.keys(FLAG_ENV_VARS)) {
+      expect(search[flag as keyof typeof FLAG_ENV_VARS]).toBe(false);
+    }
+  });
+
+  it.each(Object.entries(FLAG_ENV_VARS))('turns %s on only when %s is exactly "true"', (flag, envVar) => {
+    process.env[envVar] = 'true';
+    expect(getDefaultConfig().search[flag as keyof typeof FLAG_ENV_VARS]).toBe(true);
+
+    process.env[envVar] = 'yes';
+    expect(getDefaultConfig().search[flag as keyof typeof FLAG_ENV_VARS]).toBe(false);
+  });
+
+  it('reads the model service URL and timeout, with a short default timeout', () => {
+    delete process.env.SEARCH_MODEL_SERVICE_URL;
+    delete process.env.SEARCH_MODEL_TIMEOUT_MS;
+    expect(getDefaultConfig().search.modelServiceUrl).toBe('');
+    expect(getDefaultConfig().search.modelTimeoutMs).toBe(500);
+
+    process.env.SEARCH_MODEL_SERVICE_URL = 'http://model-service';
+    process.env.SEARCH_MODEL_TIMEOUT_MS = '800';
+    expect(getDefaultConfig().search.modelServiceUrl).toBe('http://model-service');
+    expect(getDefaultConfig().search.modelTimeoutMs).toBe(800);
+  });
+
+  it('falls back to the default timeout when the timeout setting is not a number', () => {
+    process.env.SEARCH_MODEL_TIMEOUT_MS = 'soon';
+    expect(getDefaultConfig().search.modelTimeoutMs).toBe(500);
+  });
+});
