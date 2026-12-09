@@ -21,6 +21,10 @@ const KEPT_PARTS_OF_SPEECH = new Set(['NOUN', 'PROPN', 'ADJ', 'VERB']);
 // the 25.03 release gives about 500,000 word forms, so far fewer means the file is not what we expect
 const DEFAULT_MIN_ROWS = 100_000;
 
+// Raise this when the rules for which forms are kept or how they are written change, so the next run loads the
+// unchanged file again under the new rules.
+export const WORD_FORM_RULES_VERSION = 1;
+
 // 3 parameters per row, well under Postgres's limit of 65,535 parameters per query
 const INSERT_BATCH_SIZE = 5_000;
 
@@ -65,12 +69,15 @@ export const parseWelshLexicon = (text: string): LexiconRow[] => {
  * Loads the Welsh word forms into search_word_form, lower case and without accents, as the search columns are
  * built. Forms that are not all letters after that, such as hyphenated ones, are left out.
  *
- * Skips the load if the same file was loaded before. Otherwise replaces every row in one transaction, so searches
+ * Skips the load if the same file was loaded before under the same rules version. Otherwise replaces every row in one transaction, so searches
  * see either the old word forms or the new ones, and a file with fewer than minRows usable forms changes nothing.
  */
 export const loadWelshWordForms = async (
   zipPath: string = WELSH_LEXICON_PATH,
-  { minRows = DEFAULT_MIN_ROWS }: { minRows?: number } = {}
+  {
+    minRows = DEFAULT_MIN_ROWS,
+    rulesVersion = WORD_FORM_RULES_VERSION
+  }: { minRows?: number; rulesVersion?: number } = {}
 ): Promise<LoadResult> => {
   const buffer = fs.readFileSync(zipPath);
   const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
@@ -79,13 +86,15 @@ export const loadWelshWordForms = async (
   const alreadyLoaded = async (
     query: (sql: string, params: unknown[]) => Promise<unknown>
   ): Promise<number | undefined> => {
-    // loaded already only if this file was loaded and the table still holds what it gave, in case it was emptied
+    // loaded already only if this file was loaded under these rules and the table still holds what it gave, in
+    // case it was emptied
     const [row] = (await query(
-      `SELECT f.sha256, f.row_count, (SELECT count(*)::int FROM search_word_form) AS current_count
+      `SELECT f.sha256, f.rules_version, f.row_count, (SELECT count(*)::int FROM search_word_form) AS current_count
        FROM search_source_file f WHERE f.name = $1`,
       [SOURCE_NAME]
-    )) as { sha256: string; row_count: number; current_count: number }[];
-    return row?.sha256 === sha256 && row.current_count === row.row_count ? row.row_count : undefined;
+    )) as { sha256: string; rules_version: number; row_count: number; current_count: number }[];
+    const same = row?.sha256 === sha256 && row.rules_version === rulesVersion && row.current_count === row.row_count;
+    return same ? row.row_count : undefined;
   };
 
   const loadedRows = await alreadyLoaded((sql, params) => dataSource.query(sql, params));
@@ -121,13 +130,17 @@ export const loadWelshWordForms = async (
 
     const [{ count }] = (await em.query('SELECT count(*)::int AS count FROM search_word_form')) as { count: number }[];
     if (count < minRows) {
-      throw new Error(`Only ${count} word forms in ${zipPath}, fewer than ${minRows}. Check the file's format`);
+      throw new Error(
+        `${zipPath} gave only ${count} usable word forms, fewer than ${minRows}. Check the file's format`
+      );
     }
 
     await em.query(
-      `INSERT INTO search_source_file (name, sha256, row_count, loaded_at) VALUES ($1, $2, $3, now())
-       ON CONFLICT (name) DO UPDATE SET sha256 = EXCLUDED.sha256, row_count = EXCLUDED.row_count, loaded_at = now()`,
-      [SOURCE_NAME, sha256, count]
+      `INSERT INTO search_source_file (name, sha256, rules_version, row_count, loaded_at)
+       VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (name) DO UPDATE SET sha256 = EXCLUDED.sha256, rules_version = EXCLUDED.rules_version,
+         row_count = EXCLUDED.row_count, loaded_at = now()`,
+      [SOURCE_NAME, sha256, rulesVersion, count]
     );
 
     logger.info(`search words: loaded ${count} word forms from ${zipPath}`);

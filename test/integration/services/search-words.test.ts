@@ -88,6 +88,18 @@ describe('loading the Welsh word forms for smart search', () => {
     expect(await wordForms()).toHaveLength(13);
   });
 
+  it('loads the same file again when the loading rules change', async () => {
+    await loadWelshWordForms(fixtureZip, { minRows: 10, rulesVersion: 1 });
+
+    const result = await loadWelshWordForms(fixtureZip, { minRows: 10, rulesVersion: 2 });
+
+    expect(result).toEqual({ loaded: true, rows: 13 });
+    const [source] = await dbManager
+      .getPublisherDataSource()
+      .query(`SELECT rules_version FROM search_source_file WHERE name = 'welsh-word-forms'`);
+    expect(source.rules_version).toBe(2);
+  });
+
   it('replaces every word form when the file changes', async () => {
     await loadWelshWordForms(fixtureZip, { minRows: 10 });
     const changed = await zipLexicon(dir, 'changed.zip', 'tai\tty\tNOUN\t\nty\tty\tNOUN\t\n');
@@ -106,7 +118,7 @@ describe('loading the Welsh word forms for smart search', () => {
     const before = await wordForms();
     const tooSmall = await zipLexicon(dir, 'too-small.zip', 'tai\tty\tNOUN\t\n');
 
-    await expect(loadWelshWordForms(tooSmall, { minRows: 10 })).rejects.toThrow(/only 1 word forms/i);
+    await expect(loadWelshWordForms(tooSmall, { minRows: 10 })).rejects.toThrow(/only 1 usable word forms/i);
     expect(await wordForms()).toEqual(before);
   });
 

@@ -14,7 +14,7 @@ describe('the Welsh lexicon file', () => {
     expect(sha256).toBe(WELSH_LEXICON_SHA256);
   });
 
-  it('gives about half a million usable word forms', async () => {
+  it('gives about half a million nouns, proper nouns, adjectives and verbs', async () => {
     const rows = parseWelshLexicon(await readWelshLexicon(WELSH_LEXICON_PATH));
     expect(rows.length).toBeGreaterThan(400_000);
   });
