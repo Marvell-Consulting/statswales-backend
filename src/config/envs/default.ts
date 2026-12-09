@@ -10,6 +10,10 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 2500;
 const DEFAULT_MODEL_TIMEOUT_MS = 500;
 
+// a whole number above zero, or the fallback for anything else (such as '100ms', '-5' or '1.5')
+const parsePositiveInt = (value: string | undefined, fallback: number): number =>
+  value && /^[1-9]\d*$/.test(value.trim()) ? parseInt(value, 10) : fallback;
+
 export const getDefaultConfig = (): AppConfig => {
   return {
     env: AppEnv.Default, // MUST be overridden by other configs
@@ -132,7 +136,7 @@ export const getDefaultConfig = (): AppConfig => {
       filterValues: process.env.SEARCH_FILTER_VALUES === 'true',
       meaning: process.env.SEARCH_MEANING === 'true',
       modelServiceUrl: process.env.SEARCH_MODEL_SERVICE_URL || '',
-      modelTimeoutMs: parseInt(process.env.SEARCH_MODEL_TIMEOUT_MS || '', 10) || DEFAULT_MODEL_TIMEOUT_MS
+      modelTimeoutMs: parsePositiveInt(process.env.SEARCH_MODEL_TIMEOUT_MS, DEFAULT_MODEL_TIMEOUT_MS)
     }
   };
 };

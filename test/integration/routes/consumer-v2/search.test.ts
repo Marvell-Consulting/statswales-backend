@@ -141,14 +141,15 @@ describe('Consumer V2 — GET /v2/search', () => {
   });
 
   describe('smart mode with every feature flag off', () => {
-    const savedSearchConfig = { ...config.search };
+    let savedSearchConfig: typeof config.search;
 
     beforeAll(() => {
+      savedSearchConfig = { ...config.search };
       for (const flag of SEARCH_FLAGS) config.search[flag] = false;
     });
 
     afterAll(() => {
-      config.search = savedSearchConfig;
+      Object.assign(config.search, savedSearchConfig);
     });
 
     it.each([
