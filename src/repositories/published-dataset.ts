@@ -411,7 +411,16 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
     page?: number,
     limit?: number
   ): Promise<ResultsetWithCount<SearchResultDTO>> {
-    return searchByTsquery(locale, 'simple', 'CAST(:tsquery AS tsquery)', { tsquery }, page, limit);
+    // highlighted with accents taken off, as the search query's words have them taken off
+    return searchByTsquery(
+      locale,
+      'simple',
+      'CAST(:tsquery AS tsquery)',
+      { tsquery },
+      page,
+      limit,
+      'search_simple_unaccent'
+    );
   },
 
   async searchFuzzy(
@@ -463,13 +472,15 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
 
 // Full-text search of the published revisions in the locale's language, ranked by match. tsquery is the SQL for the
 // search query and params its parameters. The english config searches the stemmed text, simple the unstemmed text.
+// Matches are highlighted with headlineConfig, which defaults to the search's own config.
 const searchByTsquery = async (
   locale: Locale,
   textSearchConfig: 'english' | 'simple',
   tsquery: string,
   params: Record<string, string>,
   page?: number,
-  limit?: number
+  limit?: number,
+  headlineConfig: string = textSearchConfig
 ): Promise<ResultsetWithCount<SearchResultDTO>> => {
   const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
   const offset = page && limit ? (page - 1) * limit : undefined;
@@ -497,7 +508,7 @@ const searchByTsquery = async (
   resultQuery.addSelect(`ts_rank(${column}, ${tsquery}) AS rank`);
   resultQuery.addSelect(
     `ts_headline(
-      '${textSearchConfig}',
+      '${headlineConfig}',
       COALESCE(pr.title, ''),
       ${tsquery},
       'StartSel=<mark>, StopSel=</mark>, HighlightAll=TRUE'
@@ -505,7 +516,7 @@ const searchByTsquery = async (
   );
   resultQuery.addSelect(
     `ts_headline(
-      '${textSearchConfig}',
+      '${headlineConfig}',
       COALESCE(pr.summary, ''),
       ${tsquery},
       'StartSel=<mark>, StopSel=</mark>, MaxFragments=3, MaxWords=30, MinWords=15'

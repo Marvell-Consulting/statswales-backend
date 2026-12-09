@@ -228,6 +228,14 @@ describe('Consumer V2 — GET /v2/search', () => {
       expect(result.match_summary).toContain('<mark>Cymru</mark>');
     });
 
+    it('finds and highlights a word written with an accent, however it is typed', async () => {
+      for (const keywords of ['ôl', 'ol']) {
+        const body = await search(keywords, 'cy');
+        expect(idsOf(body)).toEqual([DS_WELSH_ONLY]);
+        expect(body.data[0].match_summary).toContain('<mark>ôl</mark>');
+      }
+    });
+
     it('keeps phrases', async () => {
       expect(idsOf(await search('"ledled nghymru"', 'cy'))).toEqual([DS_DENTAL]);
       expect(idsOf(await search('"misol nghymru"', 'cy'))).toEqual([]);
