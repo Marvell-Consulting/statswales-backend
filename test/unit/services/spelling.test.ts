@@ -23,6 +23,10 @@ describe('wordsToCheck', () => {
     expect(wordsToCheck('Censis censis of an Ôl -bws "Dŵr glan"')).toEqual(['censis', 'bws', 'dwr', 'glan']);
   });
 
+  it('splits the search into words as applyCorrections does, skipping words with letters that have no plain form', () => {
+    expect(wordsToCheck('censisß łodz census2021')).toEqual(['census']);
+  });
+
   it('gives nothing for a search with no words in it', () => {
     expect(wordsToCheck('!!! 2021')).toEqual([]);
   });

@@ -29,9 +29,16 @@ export interface Correction {
 // Lower case, without accents, as the search text and word lists are stored
 const plain = (text: string): string => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 
-// The searched words worth checking, once each
+// A word of the search, as typed: a run of letters and the accents on them
+const WORD = /[\p{L}\p{M}]+/gu;
+// Only words made of the letters a to z once accents are off are checked, as only those are in the word lists
+const PLAIN_WORD = /^[a-z]+$/;
+
+// The searched words worth checking, once each, split as applyCorrections splits them
 export const wordsToCheck = (keywords: string): string[] => [
-  ...new Set((plain(keywords).match(/[a-z]+/g) ?? []).filter((word) => word.length >= MIN_WORD_LENGTH))
+  ...new Set(
+    (keywords.match(WORD) ?? []).map(plain).filter((word) => PLAIN_WORD.test(word) && word.length >= MIN_WORD_LENGTH)
+  )
 ];
 
 // The word with each pair of neighbouring letters swapped, leaving out any that are the word itself
@@ -104,7 +111,7 @@ export const chooseCorrections = (candidates: SpellingCandidate[], siteLanguage:
 
 // The search with each corrected word swapped in, keeping everything else as typed
 export const applyCorrections = (keywords: string, corrections: Map<string, string>): string =>
-  keywords.replace(/[\p{L}\p{M}]+/gu, (token) => corrections.get(plain(token)) ?? token);
+  keywords.replace(WORD, (token) => corrections.get(plain(token)) ?? token);
 
 // The search with its misspelt words corrected, or undefined if it has none that can be corrected
 export const correctSpelling = async (locale: Locale, keywords: string): Promise<Correction | undefined> => {

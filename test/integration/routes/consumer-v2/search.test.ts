@@ -39,6 +39,11 @@ const DS_BUSES = '22222222-2222-4222-8322-222222222222';
 const REV_BUSES = '22222222-2222-4222-8322-aaaaaaaaaaaa';
 const DT_BUSES = '22222222-2222-4222-8322-bbbbbbbbbbbb';
 
+// archived with an automatic redirect to its replacement, so hidden from search
+const DS_REDIRECTED = '55555555-5555-4555-8555-555555555555';
+const REV_REDIRECTED = '55555555-5555-4555-8555-aaaaaaaaaaaa';
+const DT_REDIRECTED = '55555555-5555-4555-8555-bbbbbbbbbbbb';
+
 // scheduled to publish tomorrow, so not yet on the site
 const DS_SCHEDULED = '44444444-4444-4444-8444-444444444444';
 const REV_SCHEDULED = '44444444-4444-4444-8444-aaaaaaaaaaaa';
@@ -104,6 +109,21 @@ describe('Consumer V2 — GET /v2/search', () => {
       title: { en: 'Hedgehog sightings', cy: 'Gweld draenogod' },
       summary: { en: 'Hedgehogs seen in gardens', cy: 'Draenogod a welwyd mewn gerddi' }
     });
+
+    await seedPublishedDataset({
+      user,
+      datasetId: DS_REDIRECTED,
+      revisionId: REV_REDIRECTED,
+      dataTableId: DT_REDIRECTED,
+      title: { en: 'Otter surveys', cy: 'Arolygon dyfrgwn' },
+      summary: { en: 'Otters counted on rivers', cy: 'Dyfrgwn a gyfrifwyd ar afonydd' }
+    });
+    await dbManager
+      .getPublisherDataSource()
+      .query(
+        `UPDATE dataset SET archived_at = now(), replacement_dataset_id = $1, replacement_auto_redirect = true WHERE id = $2`,
+        [DS_BUSES, DS_REDIRECTED]
+      );
 
     // the word lists smart search uses, from small fixtures loaded the same way as the full lists
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-test-'));
@@ -352,6 +372,10 @@ describe('Consumer V2 — GET /v2/search', () => {
 
     it('does not suggest a word used only by a dataset that is not published yet', async () => {
       expect(await search('hedgehgo', 'en')).toEqual({ data: [], count: 0 });
+    });
+
+    it('does not suggest a word used only by a dataset archived with a redirect to its replacement', async () => {
+      expect(await search('ottre', 'en')).toEqual({ data: [], count: 0 });
     });
 
     it('says what it searched for when the corrected search also finds nothing', async () => {
