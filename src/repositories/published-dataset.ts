@@ -25,6 +25,7 @@ import { Topic } from '../entities/dataset/topic';
 import { Revision } from '../entities/dataset/revision';
 import { SortByInterface } from '../interfaces/sort-by-interface';
 import { SearchResultDTO } from '../dtos/search-result-dto';
+import { SpellingCandidate } from '../interfaces/spelling-candidate';
 import { UserGroup } from '../entities/user/user-group';
 
 export const withAll: FindOptionsRelations<Dataset> = {
@@ -63,6 +64,10 @@ export const withPublishedRevision: FindOptionsRelations<Dataset> = {
 // consumer listings — see SW-1276
 const HIDE_REDIRECTED_ARCHIVED =
   'NOT (d.archived_at IS NOT NULL AND d.replacement_dataset_id IS NOT NULL AND d.replacement_auto_redirect = TRUE)';
+
+// Spelling correction looks at this many of the most similar words in each word list
+const SPELLING_CANDIDATES_PER_LIST = 100;
+const SPELLING_SIMILARITY_THRESHOLD = 0.1;
 
 export const PublishedDatasetRepository = consumerDataSource.getRepository(Dataset).extend({
   async getById(id: string, relations: FindOptionsRelations<Dataset> = {}): Promise<Dataset> {
@@ -421,6 +426,114 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
       limit,
       'search_simple_unaccent'
     );
+  },
+
+  /**
+   * For each searched word that isn't a known word, the known words it could be a misspelling of. Known words are the
+   * English word list, the Welsh word forms and the words in the titles and summaries of the revisions the site
+   * shows, in either language. Candidates are those up to 2 letters longer or shorter with similar trigrams, plus
+   * any given swap of 2 neighbouring letters that is a known word, as a swap breaks most of a short word's trigrams.
+   * words must be lower case without accents, and swaps lists each word with one of its swaps.
+   */
+  async spellingCandidates(
+    locale: Locale,
+    words: string[],
+    swaps: { word: string; swapped: string }[]
+  ): Promise<SpellingCandidate[]> {
+    if (words.length === 0) return [];
+
+    const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
+    const [publishedSql, publishedParams] = getBaseSearchQuery(lang)
+      .select('pr.revision_id', 'revision_id')
+      .getQueryAndParameters();
+    const param = (i: number): string => `$${publishedParams.length + i}`;
+
+    const sql = `
+      WITH published AS (${publishedSql}),
+      published_ids AS (SELECT array_agg(revision_id) AS ids FROM published),
+      -- ts_stat counts the words of the stored search text far faster than unnesting it, about 5 ms for each
+      -- language against 50 ms for both
+      by_language AS (
+        SELECT l.language, s.word, s.nentry
+          FROM published_ids p
+          CROSS JOIN unnest(ARRAY[${param(5)}, ${param(6)}]::text[]) AS l(language)
+          CROSS JOIN LATERAL ts_stat(format(
+            'SELECT fts_simple FROM revision_metadata WHERE language = %L AND revision_id = ANY(%L)',
+            l.language, coalesce(p.ids, '{}')
+          )) s
+      ),
+      catalogue AS (
+        SELECT word,
+               sum(nentry)::int AS frequency,
+               bool_or(language = ${param(5)}) AS welsh,
+               bool_or(language = ${param(6)}) AS english
+          FROM by_language
+         WHERE word ~ '^[a-z]+$'
+         GROUP BY word
+      ),
+      unknown AS (
+        SELECT DISTINCT s.word
+          FROM unnest(${param(1)}::text[]) AS s(word)
+         WHERE NOT EXISTS (SELECT 1 FROM search_english_word e WHERE e.word = s.word)
+           AND NOT EXISTS (SELECT 1 FROM search_word_form f WHERE f.form = s.word)
+           AND NOT EXISTS (SELECT 1 FROM catalogue c WHERE c.word = s.word)
+      ),
+      near AS (
+        SELECT u.word, e.word AS candidate
+          FROM unknown u
+          CROSS JOIN LATERAL (
+            SELECT word FROM search_english_word
+             WHERE word % u.word AND abs(length(word) - length(u.word)) <= 2
+             ORDER BY similarity(word, u.word) DESC, word
+             LIMIT ${param(4)}
+          ) e
+        UNION
+        SELECT u.word, f.form
+          FROM unknown u
+          CROSS JOIN LATERAL (
+            SELECT DISTINCT form, similarity(form, u.word) AS similarity FROM search_word_form
+             WHERE form % u.word AND abs(length(form) - length(u.word)) <= 2
+             ORDER BY similarity DESC, form
+             LIMIT ${param(4)}
+          ) f
+        UNION
+        SELECT u.word, c.word
+          FROM unknown u
+          JOIN catalogue c ON c.word % u.word AND abs(length(c.word) - length(u.word)) <= 2
+        UNION
+        SELECT u.word, s.swapped
+          FROM unknown u
+          JOIN unnest(${param(2)}::text[], ${param(3)}::text[]) AS s(word, swapped) ON s.word = u.word
+      )
+      SELECT n.word,
+             n.candidate,
+             similarity(n.candidate, n.word) AS similarity,
+             coalesce(c.frequency, 0) AS frequency,
+             (f.form IS NOT NULL OR coalesce(c.welsh, false)) AS welsh,
+             (e.word IS NOT NULL OR coalesce(c.english, false)) AS english
+        FROM near n
+        LEFT JOIN catalogue c ON c.word = n.candidate
+        LEFT JOIN search_english_word e ON e.word = n.candidate
+        LEFT JOIN LATERAL (SELECT form FROM search_word_form WHERE form = n.candidate LIMIT 1) f ON true
+       WHERE c.word IS NOT NULL OR e.word IS NOT NULL OR f.form IS NOT NULL
+       ORDER BY n.word, n.candidate`;
+
+    const params = [
+      ...publishedParams,
+      words,
+      swaps.map((swap) => swap.word),
+      swaps.map((swap) => swap.swapped),
+      SPELLING_CANDIDATES_PER_LIST,
+      Locale.WelshGb,
+      Locale.EnglishGb
+    ];
+
+    // a low trigram threshold, because a swap or other change breaks many trigrams ("hosue" and "house" share 2 of
+    // 10); edit distance then decides
+    return consumerDataSource.transaction(async (em) => {
+      await em.query(`SET LOCAL pg_trgm.similarity_threshold = ${SPELLING_SIMILARITY_THRESHOLD}`);
+      return (await em.query(sql, params)) as SpellingCandidate[];
+    });
   },
 
   async searchFuzzy(
