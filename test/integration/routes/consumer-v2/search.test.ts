@@ -402,6 +402,20 @@ describe('Consumer V2 — GET /v2/search', () => {
       }
     });
 
+    it('returns the search as typed when the corrected search fails', async () => {
+      const searchFTS = PublishedDatasetRepository.searchFTS;
+      const spy = jest
+        .spyOn(PublishedDatasetRepository, 'searchFTS')
+        .mockImplementationOnce(searchFTS)
+        .mockRejectedValueOnce(new Error('corrected search failed'));
+      try {
+        expect(await search('appointmnets', 'en')).toEqual({ data: [], count: 0 });
+        expect(spy).toHaveBeenCalledTimes(2);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('searches the corrected word with its Welsh word forms when word forms are on', async () => {
       config.search.wordForms = true;
       try {

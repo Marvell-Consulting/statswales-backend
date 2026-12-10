@@ -32,8 +32,8 @@ export const SmartSearchService = {
     const results = await keywordSearch(locale, keywords, page, limit);
     if (!config.search.spelling || results.count > 0) return results;
 
-    // nothing matched, so search again with any misspelt words corrected. Correction is an extra, so if it fails the
-    // search as typed still gets its results.
+    // nothing matched, so search again with any misspelt words corrected. Correction is an extra, so if looking for
+    // a correction or the corrected search fails, the search as typed still gets its results.
     let correction: Correction | undefined;
     try {
       correction = await correctSpelling(locale, keywords);
@@ -43,7 +43,12 @@ export const SmartSearchService = {
     }
     if (!correction) return results;
 
-    const corrected = await keywordSearch(locale, correction.searched, page, limit);
-    return { ...corrected, searched: correction.searched, corrected: correction.corrected };
+    try {
+      const corrected = await keywordSearch(locale, correction.searched, page, limit);
+      return { ...corrected, searched: correction.searched, corrected: correction.corrected };
+    } catch (err) {
+      logger.error(err, 'smart search: corrected search failed, returning the results for the search as typed');
+      return results;
+    }
   }
 };
