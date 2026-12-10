@@ -402,6 +402,16 @@ describe('Consumer V2 — GET /v2/search', () => {
       }
     });
 
+    it('does not look for corrections in a search with more than 6 words to check', async () => {
+      const spy = jest.spyOn(PublishedDatasetRepository, 'spellingCandidates');
+      try {
+        expect(await search('bus journys one two three four five', 'en')).toEqual({ data: [], count: 0 });
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('returns the search as typed when the corrected search fails', async () => {
       const searchFTS = PublishedDatasetRepository.searchFTS;
       const spy = jest

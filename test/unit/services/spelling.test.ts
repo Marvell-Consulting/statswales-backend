@@ -30,6 +30,10 @@ describe('wordsToCheck', () => {
   it('gives nothing for a search with no words in it', () => {
     expect(wordsToCheck('!!! 2021')).toEqual([]);
   });
+
+  it('skips words longer than 30 letters', () => {
+    expect(wordsToCheck(`censis ${'a'.repeat(30)} ${'b'.repeat(31)}`)).toEqual(['censis', 'a'.repeat(30)]);
+  });
 });
 
 describe('neighbourSwaps', () => {

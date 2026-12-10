@@ -16,6 +16,11 @@ export type { SpellingCandidate } from '../interfaces/spelling-candidate';
 // Words of 1 or 2 letters are never corrected: almost every swap of one is another real word or abbreviation in
 // one of the 2 languages, as in the prototype
 const MIN_WORD_LENGTH = 3;
+// Longer words are left as typed: the longest word in either list is 26 letters, and each letter of a word adds a
+// swapped copy of it to the query
+const MAX_WORD_LENGTH = 30;
+// Searches with more words to check than this are not corrected, as each word adds 30 to 40 ms to the query
+const MAX_WORDS_TO_CHECK = 6;
 const SHORT_WORD_LENGTH = 4;
 const MAX_DISTANCE = 2;
 
@@ -37,7 +42,9 @@ const PLAIN_WORD = /^[a-z]+$/;
 // The searched words worth checking, once each, split as applyCorrections splits them
 export const wordsToCheck = (keywords: string): string[] => [
   ...new Set(
-    (keywords.match(WORD) ?? []).map(plain).filter((word) => PLAIN_WORD.test(word) && word.length >= MIN_WORD_LENGTH)
+    (keywords.match(WORD) ?? [])
+      .map(plain)
+      .filter((word) => PLAIN_WORD.test(word) && word.length >= MIN_WORD_LENGTH && word.length <= MAX_WORD_LENGTH)
   )
 ];
 
@@ -116,6 +123,8 @@ export const applyCorrections = (keywords: string, corrections: Map<string, stri
 // The search with its misspelt words corrected, or undefined if it has none that can be corrected
 export const correctSpelling = async (locale: Locale, keywords: string): Promise<Correction | undefined> => {
   const words = wordsToCheck(keywords);
+  if (words.length > MAX_WORDS_TO_CHECK) return undefined;
+
   const swaps = words.flatMap((word) => neighbourSwaps(word).map((swapped) => ({ word, swapped })));
   const candidates = await PublishedDatasetRepository.spellingCandidates(locale, words, swaps);
 
