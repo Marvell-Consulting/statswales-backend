@@ -67,7 +67,8 @@ export function getCIConfig(): AppConfig {
     },
     // the smart search features built so far are always on here, so they are developed and tested with them
     search: {
-      wordForms: true
+      wordForms: true,
+      spelling: true
     }
   });
 }

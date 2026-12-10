@@ -67,8 +67,10 @@ describe('search config', () => {
   it.each([
     ['local development', getLocalConfig],
     ['CI', getCIConfig]
-  ])('turns word forms on for %s, whatever the environment says', (_name, getConfig) => {
+  ])('turns word forms and spelling on for %s, whatever the environment says', (_name, getConfig) => {
     process.env.SEARCH_WORD_FORMS = 'false';
+    process.env.SEARCH_SPELLING = 'false';
     expect(getConfig().search.wordForms).toBe(true);
+    expect(getConfig().search.spelling).toBe(true);
   });
 });
