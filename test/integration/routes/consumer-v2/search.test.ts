@@ -14,6 +14,7 @@ import { GroupRole } from '../../../../src/enums/group-role';
 import { SearchLog } from '../../../../src/entities/search-log';
 import { SearchMode } from '../../../../src/enums/search-mode';
 import { config } from '../../../../src/config';
+import { PublishedDatasetRepository } from '../../../../src/repositories/published-dataset';
 import { ensureWorkerDataSources, resetDatabase } from '../../../helpers/reset-database';
 import { getTestUser, getTestUserGroup } from '../../../helpers/get-test-user';
 import { seedPublishedDataset } from '../../../helpers/seed-published-dataset';
@@ -364,6 +365,17 @@ describe('Consumer V2 — GET /v2/search', () => {
 
     it('finds nothing, without an error, for a search with no words in it', async () => {
       expect(await search('!!!', 'en')).toEqual({ data: [], count: 0 });
+    });
+
+    it('returns the search as typed when looking for a correction fails', async () => {
+      const spy = jest
+        .spyOn(PublishedDatasetRepository, 'spellingCandidates')
+        .mockRejectedValueOnce(new Error('spelling lookup failed'));
+      try {
+        expect(await search('appointmnets', 'en')).toEqual({ data: [], count: 0 });
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('searches the corrected word with its Welsh word forms when word forms are on', async () => {

@@ -3,8 +3,9 @@ import { SearchResultDTO, SmartSearchResultsDTO } from '../dtos/search-result-dt
 import { Locale } from '../enums/locale';
 import { ResultsetWithCount } from '../interfaces/resultset-with-count';
 import { PublishedDatasetRepository } from '../repositories/published-dataset';
+import { logger } from '../utils/logger';
 
-import { correctSpelling } from './spelling';
+import { Correction, correctSpelling } from './spelling';
 import { welshWordFormsQuery } from './welsh-word-forms';
 
 // Keyword search of the published titles and summaries in the site's language
@@ -31,8 +32,15 @@ export const SmartSearchService = {
     const results = await keywordSearch(locale, keywords, page, limit);
     if (!config.search.spelling || results.count > 0) return results;
 
-    // nothing matched, so search again with any misspelt words corrected
-    const correction = await correctSpelling(locale, keywords);
+    // nothing matched, so search again with any misspelt words corrected. Correction is an extra, so if it fails the
+    // search as typed still gets its results.
+    let correction: Correction | undefined;
+    try {
+      correction = await correctSpelling(locale, keywords);
+    } catch (err) {
+      logger.error(err, 'smart search: spelling correction failed, returning the results for the search as typed');
+      return results;
+    }
     if (!correction) return results;
 
     const corrected = await keywordSearch(locale, correction.searched, page, limit);

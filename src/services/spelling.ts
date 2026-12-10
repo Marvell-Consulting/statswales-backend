@@ -13,6 +13,8 @@ export type { SpellingCandidate } from '../interfaces/spelling-candidate';
 //   from a real search word
 // The closest word wins, then a word in the site's language, then the word the published datasets use most.
 
+// Words of 1 or 2 letters are never corrected: almost every swap of one is another real word or abbreviation in
+// one of the 2 languages, as in the prototype
 const MIN_WORD_LENGTH = 3;
 const SHORT_WORD_LENGTH = 4;
 const MAX_DISTANCE = 2;

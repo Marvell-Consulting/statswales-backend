@@ -57,6 +57,10 @@ describe('the English word list file', () => {
 });
 
 describe('parseEnglishWords', () => {
+  it('skips a byte order mark at the start of the file', () => {
+    expect(parseEnglishWords(`${String.fromCharCode(0xfeff)}census\ncolour\n`)).toEqual(['census', 'colour']);
+  });
+
   it('reads one word a line, trimmed, skipping blank lines', () => {
     expect(parseEnglishWords("census\r\n\n  colour \nAA's\n")).toEqual(['census', 'colour', "AA's"]);
   });
