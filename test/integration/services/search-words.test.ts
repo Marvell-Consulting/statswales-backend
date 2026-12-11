@@ -5,9 +5,9 @@ import path from 'node:path';
 import JSZip from 'jszip';
 
 import { dbManager } from '../../../src/db/database-manager';
-import { loadWelshWordForms } from '../../../src/services/search-words';
+import { loadEnglishWords, loadWelshWordForms } from '../../../src/services/search-words';
 import { ensureWorkerDataSources } from '../../helpers/reset-database';
-import { LEXICON_FIXTURE as FIXTURE, zipLexicon } from '../../helpers/zip-lexicon';
+import { ENGLISH_WORDS_FIXTURE, LEXICON_FIXTURE as FIXTURE, zipLexicon } from '../../helpers/zip-lexicon';
 
 type WordFormRow = { form: string; base: string; pos: string };
 
@@ -118,5 +118,82 @@ describe('loading the Welsh word forms for smart search', () => {
     fs.writeFileSync(wrong, await zip.generateAsync({ type: 'nodebuffer' }));
 
     await expect(loadWelshWordForms(wrong, { minRows: 1 })).rejects.toThrow(/lecsicon_cc0\.txt/);
+  });
+});
+
+const englishWords = async (): Promise<string[]> =>
+  (
+    (await dbManager.getPublisherDataSource().query('SELECT word FROM search_english_word ORDER BY word')) as {
+      word: string;
+    }[]
+  ).map((row) => row.word);
+
+describe('loading the English word list for smart search', () => {
+  let dir: string;
+
+  beforeAll(async () => {
+    await ensureWorkerDataSources();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-english-words-'));
+  });
+
+  beforeEach(async () => {
+    const ds = dbManager.getPublisherDataSource();
+    await ds.query('DELETE FROM search_english_word');
+    await ds.query('DELETE FROM search_word_form');
+    await ds.query('DELETE FROM search_source_file');
+  });
+
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('keeps words made only of letters, lower case and without accents, once each', async () => {
+    const result = await loadEnglishWords(ENGLISH_WORDS_FIXTURE, { minRows: 5 });
+
+    expect(result).toEqual({ loaded: true, rows: 9 });
+    expect(await englishWords()).toEqual([
+      'appointments',
+      'bus',
+      'cafe',
+      'census',
+      'colour',
+      'funds',
+      'journeys',
+      'told',
+      'wombat'
+    ]);
+  });
+
+  it('does nothing when the same file was loaded before', async () => {
+    await loadEnglishWords(ENGLISH_WORDS_FIXTURE, { minRows: 5 });
+
+    expect(await loadEnglishWords(ENGLISH_WORDS_FIXTURE, { minRows: 5 })).toEqual({ loaded: false, rows: 9 });
+  });
+
+  it('keeps track of the English list apart from the Welsh word forms', async () => {
+    await loadEnglishWords(ENGLISH_WORDS_FIXTURE, { minRows: 5 });
+    const lexicon = await zipLexicon(dir, 'lexicon.zip', fs.readFileSync(FIXTURE));
+
+    expect(await loadWelshWordForms(lexicon, { minRows: 10 })).toEqual({ loaded: true, rows: 13 });
+    expect(await loadEnglishWords(ENGLISH_WORDS_FIXTURE, { minRows: 5 })).toEqual({ loaded: false, rows: 9 });
+    expect(await englishWords()).toHaveLength(9);
+  });
+
+  it('replaces every word when the file changes', async () => {
+    await loadEnglishWords(ENGLISH_WORDS_FIXTURE, { minRows: 5 });
+    const changed = path.join(dir, 'changed.txt');
+    fs.writeFileSync(changed, 'house\nhome\n');
+
+    expect(await loadEnglishWords(changed, { minRows: 2 })).toEqual({ loaded: true, rows: 2 });
+    expect(await englishWords()).toEqual(['home', 'house']);
+  });
+
+  it('fails and keeps the words already loaded when a file has too few usable words', async () => {
+    await loadEnglishWords(ENGLISH_WORDS_FIXTURE, { minRows: 5 });
+    const tooSmall = path.join(dir, 'too-small.txt');
+    fs.writeFileSync(tooSmall, "house\nAA's\n");
+
+    await expect(loadEnglishWords(tooSmall, { minRows: 5 })).rejects.toThrow(/only 1 usable words/i);
+    expect(await englishWords()).toHaveLength(9);
   });
 });

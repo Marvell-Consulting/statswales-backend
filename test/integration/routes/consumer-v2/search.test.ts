@@ -14,12 +14,13 @@ import { GroupRole } from '../../../../src/enums/group-role';
 import { SearchLog } from '../../../../src/entities/search-log';
 import { SearchMode } from '../../../../src/enums/search-mode';
 import { config } from '../../../../src/config';
+import { PublishedDatasetRepository } from '../../../../src/repositories/published-dataset';
 import { ensureWorkerDataSources, resetDatabase } from '../../../helpers/reset-database';
 import { getTestUser, getTestUserGroup } from '../../../helpers/get-test-user';
 import { seedPublishedDataset } from '../../../helpers/seed-published-dataset';
 import BlobStorage from '../../../../src/services/blob-storage';
-import { loadWelshWordForms } from '../../../../src/services/search-words';
-import { LEXICON_FIXTURE, zipLexicon } from '../../../helpers/zip-lexicon';
+import { loadEnglishWords, loadWelshWordForms } from '../../../../src/services/search-words';
+import { ENGLISH_WORDS_FIXTURE, LEXICON_FIXTURE, zipLexicon } from '../../../helpers/zip-lexicon';
 
 jest.mock('../../../../src/services/blob-storage');
 BlobStorage.prototype.listFiles = jest.fn().mockReturnValue([]);
@@ -38,11 +39,26 @@ const DS_BUSES = '22222222-2222-4222-8322-222222222222';
 const REV_BUSES = '22222222-2222-4222-8322-aaaaaaaaaaaa';
 const DT_BUSES = '22222222-2222-4222-8322-bbbbbbbbbbbb';
 
+// archived with an automatic redirect to its replacement, so hidden from search
+const DS_REDIRECTED = '55555555-5555-4555-8555-555555555555';
+const REV_REDIRECTED = '55555555-5555-4555-8555-aaaaaaaaaaaa';
+const DT_REDIRECTED = '55555555-5555-4555-8555-bbbbbbbbbbbb';
+
+// scheduled to publish tomorrow, so not yet on the site
+const DS_SCHEDULED = '44444444-4444-4444-8444-444444444444';
+const REV_SCHEDULED = '44444444-4444-4444-8444-aaaaaaaaaaaa';
+const DT_SCHEDULED = '44444444-4444-4444-8444-bbbbbbbbbbbb';
+
 const DS_WELSH_ONLY = '33333333-3333-4333-8333-333333331113';
 const REV_WELSH_ONLY = '33333333-3333-4333-8333-aaaaaaaaaa13';
 const DT_WELSH_ONLY = '33333333-3333-4333-8333-bbbbbbbbbb13';
 
-type SearchBody = { data: { id: string; match_title: string; match_summary: string }[]; count: number };
+type SearchBody = {
+  data: { id: string; match_title: string; match_summary: string }[];
+  count: number;
+  searched?: string;
+  corrected?: Record<string, string>;
+};
 const idsOf = (body: SearchBody): string[] => body.data.map((d) => d.id);
 
 describe('Consumer V2 — GET /v2/search', () => {
@@ -84,11 +100,37 @@ describe('Consumer V2 — GET /v2/search', () => {
       summary: { en: 'Population counts by year', cy: 'Cyfrifon poblogaeth yn ôl blwyddyn' }
     });
 
-    // the word forms smart search uses, from a small fixture loaded the same way as the full lexicon
+    await seedPublishedDataset({
+      user,
+      datasetId: DS_SCHEDULED,
+      revisionId: REV_SCHEDULED,
+      dataTableId: DT_SCHEDULED,
+      publishAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      title: { en: 'Hedgehog sightings', cy: 'Gweld draenogod' },
+      summary: { en: 'Hedgehogs seen in gardens', cy: 'Draenogod a welwyd mewn gerddi' }
+    });
+
+    await seedPublishedDataset({
+      user,
+      datasetId: DS_REDIRECTED,
+      revisionId: REV_REDIRECTED,
+      dataTableId: DT_REDIRECTED,
+      title: { en: 'Otter surveys', cy: 'Arolygon dyfrgwn' },
+      summary: { en: 'Otters counted on rivers', cy: 'Dyfrgwn a gyfrifwyd ar afonydd' }
+    });
+    await dbManager
+      .getPublisherDataSource()
+      .query(
+        `UPDATE dataset SET archived_at = now(), replacement_dataset_id = $1, replacement_auto_redirect = true WHERE id = $2`,
+        [DS_BUSES, DS_REDIRECTED]
+      );
+
+    // the word lists smart search uses, from small fixtures loaded the same way as the full lists
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-test-'));
     try {
       const zip = await zipLexicon(dir, 'lexicon.zip', fs.readFileSync(LEXICON_FIXTURE));
       await loadWelshWordForms(zip, { minRows: 10 });
+      await loadEnglishWords(ENGLISH_WORDS_FIXTURE, { minRows: 5 });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -176,6 +218,7 @@ describe('Consumer V2 — GET /v2/search', () => {
       ['Ffwlbriwlsyn', 'cy'],
       ['deintyddol', 'cy'],
       ['nghymru', 'cy'],
+      ['appointmnets', 'en'],
       ['nothing-matches-this', 'en']
     ])('returns the same results as fts for "%s" in %s', async (keywords, lang) => {
       const fts = await request(app).get('/v2/search').query({ keywords, lang, mode: SearchMode.FTS });
@@ -256,6 +299,143 @@ describe('Consumer V2 — GET /v2/search', () => {
         expect(await search(keywords, 'en')).toEqual(await search(keywords, 'en', SearchMode.FTS));
       }
     );
+  });
+
+  describe('smart mode with spelling on', () => {
+    let savedSearchConfig: typeof config.search;
+
+    const search = async (keywords: string, lang: string, mode = SearchMode.Smart): Promise<SearchBody> => {
+      const res = await request(app).get('/v2/search').query({ keywords, lang, mode });
+      expect(res.status).toBe(200);
+      return res.body as SearchBody;
+    };
+
+    beforeAll(() => {
+      savedSearchConfig = { ...config.search };
+      for (const flag of SEARCH_FLAGS) config.search[flag] = false;
+      config.search.spelling = true;
+    });
+
+    afterAll(() => {
+      Object.assign(config.search, savedSearchConfig);
+    });
+
+    it('corrects a misspelt word when nothing matches, and says what it searched for', async () => {
+      const body = await search('appointmnets', 'en');
+
+      expect(idsOf(body)).toEqual([DS_DENTAL]);
+      expect(body.count).toBe(1);
+      expect(body.searched).toBe('appointments');
+      expect(body.corrected).toEqual({ appointmnets: 'appointments' });
+      expect(body.data[0].match_title).toContain('<mark>appointments</mark>');
+    });
+
+    it('corrects a Welsh word on the Welsh site', async () => {
+      const body = await search('deintydol', 'cy');
+
+      expect(idsOf(body)).toEqual([DS_DENTAL]);
+      expect(body.searched).toBe('deintyddol');
+    });
+
+    it('keeps the rest of the search as typed', async () => {
+      const body = await search('bus journys', 'en');
+
+      expect(idsOf(body)).toEqual([DS_BUSES]);
+      expect(body.searched).toBe('bus journeys');
+      expect(body.corrected).toEqual({ journys: 'journeys' });
+    });
+
+    it.each([
+      ['dental', 'en'],
+      ['deintyddol', 'cy']
+    ])('changes nothing when "%s" finds something', async (keywords, lang) => {
+      expect(await search(keywords, lang)).toEqual(await search(keywords, lang, SearchMode.FTS));
+    });
+
+    it('does not correct a real word that finds nothing', async () => {
+      expect(await search('told', 'en')).toEqual({ data: [], count: 0 });
+    });
+
+    it('corrects a word of 4 letters or fewer only when 2 neighbouring letters were swapped', async () => {
+      expect(idsOf(await search('bsu', 'en'))).toEqual([DS_BUSES]);
+      expect(await search('bux', 'en')).toEqual({ data: [], count: 0 });
+    });
+
+    it('corrects a word 2 letters out only to a word the published datasets use', async () => {
+      const body = await search('jurneis', 'en');
+      expect(idsOf(body)).toEqual([DS_BUSES]);
+      expect(body.searched).toBe('journeys');
+
+      // "wombat" is in the word list, but no dataset uses it
+      expect(await search('wobmatt', 'en')).toEqual({ data: [], count: 0 });
+    });
+
+    it('does not suggest a word used only by a dataset that is not published yet', async () => {
+      expect(await search('hedgehgo', 'en')).toEqual({ data: [], count: 0 });
+    });
+
+    it('does not suggest a word used only by a dataset archived with a redirect to its replacement', async () => {
+      expect(await search('ottre', 'en')).toEqual({ data: [], count: 0 });
+    });
+
+    it('says what it searched for when the corrected search also finds nothing', async () => {
+      expect(await search('fudns', 'en')).toEqual({
+        data: [],
+        count: 0,
+        searched: 'funds',
+        corrected: { fudns: 'funds' }
+      });
+    });
+
+    it('finds nothing, without an error, for a search with no words in it', async () => {
+      expect(await search('!!!', 'en')).toEqual({ data: [], count: 0 });
+    });
+
+    it('returns the search as typed when looking for a correction fails', async () => {
+      const spy = jest
+        .spyOn(PublishedDatasetRepository, 'spellingCandidates')
+        .mockRejectedValueOnce(new Error('spelling lookup failed'));
+      try {
+        expect(await search('appointmnets', 'en')).toEqual({ data: [], count: 0 });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('does not look for corrections in a search with more than 6 words to check', async () => {
+      const spy = jest.spyOn(PublishedDatasetRepository, 'spellingCandidates');
+      try {
+        expect(await search('bus journys one two three four five', 'en')).toEqual({ data: [], count: 0 });
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('returns the search as typed when the corrected search fails', async () => {
+      const searchFTS = PublishedDatasetRepository.searchFTS;
+      const spy = jest
+        .spyOn(PublishedDatasetRepository, 'searchFTS')
+        .mockImplementationOnce(searchFTS)
+        .mockRejectedValueOnce(new Error('corrected search failed'));
+      try {
+        expect(await search('appointmnets', 'en')).toEqual({ data: [], count: 0 });
+        expect(spy).toHaveBeenCalledTimes(2);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('searches the corrected word with its Welsh word forms when word forms are on', async () => {
+      config.search.wordForms = true;
+      try {
+        const body = await search('ddeintydol', 'cy');
+        expect(idsOf(body)).toEqual([DS_DENTAL]);
+        expect(body.searched).toBe('ddeintyddol');
+      } finally {
+        config.search.wordForms = false;
+      }
+    });
   });
 
   describe('SearchLog telemetry', () => {
