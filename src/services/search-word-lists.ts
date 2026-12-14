@@ -20,8 +20,9 @@ const load = async (name: string, loader: () => Promise<LoadResult>): Promise<bo
 
 /**
  * Loads the word lists smart search uses (SW-1374), skipping any already loaded. The lists do not depend on each
- * other, so a failure loading one does not stop the other loading. Returns false if either failed, and throws if
- * the database could not be reached. Run the migrations first: it needs the search tables.
+ * other, so a failure loading one does not stop the other loading, and it returns false if either failed. The
+ * exception is a failure to reach the database, which would stop the other list loading too: it throws at once, so
+ * the caller can try both again. Run the migrations first: it needs the search tables.
  */
 export const loadWordLists = async (): Promise<boolean> => {
   const welsh = await load('Welsh word forms', () => loadWelshWordForms());
