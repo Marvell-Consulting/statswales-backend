@@ -34,6 +34,10 @@ npm run seed:required
 
 # load the Welsh word forms and English word list that smart search uses
 npm run search:load-words
+
+# optional: embed the published datasets for search by meaning, once the model service is running
+# and SEARCH_MODEL_SERVICE_URL is set (see model-service/README.md)
+npm run search:backfill-embeddings
 ```
 
 ## Running the service

@@ -2,7 +2,7 @@ import http from 'node:http';
 import { AddressInfo } from 'node:net';
 
 import { config } from '../../../src/config';
-import { embed, modelServiceConfigured } from '../../../src/services/model-service';
+import { embed, modelName, modelServiceConfigured } from '../../../src/services/model-service';
 
 jest.mock('../../../src/config', () => ({
   config: { search: { meaning: true, modelServiceUrl: 'https://model.test', modelTimeoutMs: 500 } }
@@ -32,6 +32,39 @@ describe('the model service client', () => {
       config.search.modelServiceUrl = 'https://model.test';
       config.search.meaning = false;
       expect(modelServiceConfigured()).toBe(false);
+    });
+  });
+
+  describe('modelName', () => {
+    it("asks the model service's health check for the name of its model", async () => {
+      fetchMock.mockResolvedValue(answer(200, { ok: true, model: 'm1' }));
+
+      await expect(modelName()).resolves.toBe('m1');
+
+      expect(String(fetchMock.mock.calls[0][0])).toBe('https://model.test/health');
+    });
+
+    it('fails when the model service answers with an error or without a model name', async () => {
+      fetchMock.mockResolvedValueOnce(answer(500, {}));
+      await expect(modelName()).rejects.toThrow('the model service answered 500');
+
+      fetchMock.mockResolvedValueOnce(answer(200, { ok: true }));
+      await expect(modelName()).rejects.toThrow('the model service did not give its model name');
+
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new SyntaxError('Unexpected token <');
+        }
+      } as unknown as Response);
+      await expect(modelName()).rejects.toThrow('the model service did not give its model name');
+    });
+
+    it('fails without calling the model service when it is not configured', async () => {
+      config.search.modelServiceUrl = '';
+      await expect(modelName()).rejects.toThrow('the model service is not configured');
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 

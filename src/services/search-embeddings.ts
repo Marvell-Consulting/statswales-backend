@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { dbManager } from '../db/database-manager';
 import { logger } from '../utils/logger';
 
-import { embed, modelServiceConfigured } from './model-service';
+import { embed, modelName, modelServiceConfigured } from './model-service';
 
 // Embeddings of each revision's title and summary for smart search's search by meaning (SW-1374). They are stored in
 // search_embedding when a revision is approved, and removed when it is unpublished. A failure here is only logged:
@@ -24,7 +24,8 @@ export const documentText = (title?: string | null, summary?: string | null): st
 const sha256 = (text: string): string => crypto.createHash('sha256').update(text).digest('hex');
 
 // Embeds a revision's title and summary in each language it has, and replaces any embeddings it had, from any model.
-// Throws if the model service fails, leaving the revision's embeddings as they were.
+// A revision with no text, or one unpublished while it was being embedded, is left with none. Throws if the model
+// service fails, leaving the revision's embeddings as they were.
 export const embedRevision = async (revisionId: string): Promise<{ model: string; rows: number }> => {
   const ds = dbManager.getPublisherDataSource();
   const metadata = (await ds.query(
@@ -35,7 +36,10 @@ export const embedRevision = async (revisionId: string): Promise<{ model: string
   const texts = metadata
     .map((m) => ({ language: m.language, text: documentText(m.title, m.summary) }))
     .filter((t) => t.text !== '');
-  if (texts.length === 0) return { model: '', rows: 0 };
+  if (texts.length === 0) {
+    await deleteRevisionEmbeddings(revisionId);
+    return { model: '', rows: 0 };
+  }
 
   const { model, vectors } = await embed(
     'document',
@@ -43,8 +47,15 @@ export const embedRevision = async (revisionId: string): Promise<{ model: string
     REVISION_TIMEOUT_MS
   );
 
-  await ds.transaction(async (em) => {
+  return ds.transaction(async (em) => {
     await em.query('DELETE FROM search_embedding WHERE revision_id = $1', [revisionId]);
+    // unpublishing marks the revision before deleting its embeddings, so if it is marked now its embeddings must not
+    // be stored, and if it is marked after this, they are deleted after it
+    const live = (await em.query('SELECT 1 FROM revision WHERE id = $1 AND unpublished_at IS NULL', [
+      revisionId
+    ])) as unknown[];
+    if (live.length === 0) return { model, rows: 0 };
+
     for (const [i, t] of texts.entries()) {
       await em.query(
         `INSERT INTO search_embedding (revision_id, language, model, text_hash, vector)
@@ -52,9 +63,8 @@ export const embedRevision = async (revisionId: string): Promise<{ model: string
         [revisionId, t.language, model, sha256(t.text), Array.from(vectors[i])]
       );
     }
+    return { model, rows: texts.length };
   });
-
-  return { model, rows: texts.length };
 };
 
 export const deleteRevisionEmbeddings = async (revisionId: string): Promise<void> => {
@@ -115,4 +125,93 @@ export const indexOnUnpublish = async (datasetId: string, unpublishedRevisionId:
     .catch((err) =>
       logger.error(err, `search embeddings: could not embed revision ${revisionId}, the backfill will try again`)
     );
+};
+
+// The revisions that need embeddings: the one each dataset shows, as in shownRevision, and any approved revision the
+// site will show later, once its publish or approval time passes, so its embeddings are ready.
+const REVISIONS_TO_EMBED = `
+  SELECT id FROM (
+    SELECT DISTINCT ON (dataset_id) id FROM revision
+     WHERE publish_at < now() AND approved_at < now() AND unpublished_at IS NULL
+     ORDER BY dataset_id, publish_at DESC
+  ) shown
+  UNION
+  SELECT id FROM revision
+   WHERE approved_at IS NOT NULL AND unpublished_at IS NULL AND (publish_at >= now() OR approved_at >= now())`;
+
+const DEFAULT_MAX_FAILURES_IN_A_ROW = 5;
+const PROGRESS_EVERY = 50;
+
+export interface BackfillResult {
+  model: string;
+  // revisions that need embeddings, whether or not they are up to date
+  revisions: number;
+  // revisions embedded in this run
+  embedded: number;
+  // revisions that could not be embedded
+  failed: number;
+  // embeddings removed, of revisions that no longer need them
+  removed: number;
+}
+
+// Brings search_embedding up to date with the model the model service is running. It removes the embeddings of
+// revisions that no longer need them, then embeds each revision that needs embeddings and has none from this model of
+// its current text. It skips revisions that are up to date, so it is safe to run again, and picks up where a run that
+// stopped left off. It carries on past a revision that fails, but stops after maxFailuresInARow, as the model service
+// is then probably down.
+export const backfillEmbeddings = async ({
+  maxFailuresInARow = DEFAULT_MAX_FAILURES_IN_A_ROW
+} = {}): Promise<BackfillResult> => {
+  const model = await modelName(REVISION_TIMEOUT_MS);
+  const ds = dbManager.getPublisherDataSource();
+
+  const [{ removed }] = (await ds.query(`
+    WITH deleted AS (DELETE FROM search_embedding WHERE revision_id NOT IN (${REVISIONS_TO_EMBED}) RETURNING 1)
+    SELECT count(*)::int AS removed FROM deleted
+  `)) as { removed: number }[];
+
+  const languages = (await ds.query(
+    `SELECT rm.revision_id, rm.title, rm.summary, se.text_hash
+       FROM revision_metadata rm
+       LEFT JOIN search_embedding se
+         ON se.revision_id = rm.revision_id AND se.language = rm.language AND se.model = $1
+      WHERE rm.revision_id IN (${REVISIONS_TO_EMBED})
+      ORDER BY rm.revision_id, rm.language`,
+    [model]
+  )) as { revision_id: string; title: string | null; summary: string | null; text_hash: string | null }[];
+
+  const upToDate = new Map<string, boolean>();
+  for (const l of languages) {
+    const text = documentText(l.title, l.summary);
+    const current = text ? l.text_hash === sha256(text) : l.text_hash === null;
+    upToDate.set(l.revision_id, (upToDate.get(l.revision_id) ?? true) && current);
+  }
+  const toEmbed = [...upToDate].filter(([, current]) => !current).map(([revisionId]) => revisionId);
+  logger.info(
+    `search embeddings backfill: ${upToDate.size} revisions need embeddings from ${model}, ${toEmbed.length} to embed, ` +
+      `${removed} old embeddings removed`
+  );
+
+  let embedded = 0;
+  let failed = 0;
+  let failuresInARow = 0;
+  for (const [i, revisionId] of toEmbed.entries()) {
+    try {
+      await embedRevision(revisionId);
+      embedded++;
+      failuresInARow = 0;
+    } catch (err) {
+      failed++;
+      failuresInARow++;
+      logger.error(err, `search embeddings backfill: could not embed revision ${revisionId}`);
+      if (failuresInARow >= maxFailuresInARow) {
+        throw new Error(`search embeddings backfill: stopped after ${failuresInARow} failures in a row`);
+      }
+    }
+    if ((i + 1) % PROGRESS_EVERY === 0) {
+      logger.info(`search embeddings backfill: ${i + 1} of ${toEmbed.length} done, ${failed} failed`);
+    }
+  }
+
+  return { model, revisions: upToDate.size, embedded, failed, removed };
 };

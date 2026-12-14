@@ -21,8 +21,14 @@ import { seedPublishedDataset } from '../../../helpers/seed-published-dataset';
 import BlobStorage from '../../../../src/services/blob-storage';
 import { loadEnglishWords, loadWelshWordForms } from '../../../../src/services/search-words';
 import { ENGLISH_WORDS_FIXTURE, LEXICON_FIXTURE, zipLexicon } from '../../../helpers/zip-lexicon';
+import { embed } from '../../../../src/services/model-service';
+import { clearMeaningCache } from '../../../../src/services/search-meaning';
 
 jest.mock('../../../../src/services/blob-storage');
+jest.mock('../../../../src/services/model-service', () => ({
+  ...jest.requireActual('../../../../src/services/model-service'),
+  embed: jest.fn()
+}));
 BlobStorage.prototype.listFiles = jest.fn().mockReturnValue([]);
 BlobStorage.prototype.loadBuffer = jest.fn();
 
@@ -58,6 +64,7 @@ type SearchBody = {
   count: number;
   searched?: string;
   corrected?: Record<string, string>;
+  confidence?: string;
 };
 const idsOf = (body: SearchBody): string[] => body.data.map((d) => d.id);
 
@@ -436,6 +443,179 @@ describe('Consumer V2 — GET /v2/search', () => {
         expect(body.searched).toBe('ddeintyddol');
       } finally {
         config.search.wordForms = false;
+      }
+    });
+  });
+
+  describe('smart mode with search by meaning on', () => {
+    let savedSearchConfig: typeof config.search;
+
+    // 3 made-up dimensions of meaning: health, transport and population
+    const HEALTH = [1, 0, 0];
+    const embeddings: [string, string, number[]][] = [
+      [REV_DENTAL, 'en-GB', [1, 0, 0]],
+      [REV_BUSES, 'en-GB', [0, 1, 0]],
+      [REV_WELSH_ONLY, 'en-GB', [0.1, 0, 1]],
+      // these 2 would be the best matches for health, but the site doesn't show them
+      [REV_SCHEDULED, 'en-GB', [1, 0, 0]],
+      [REV_REDIRECTED, 'en-GB', [1, 0, 0]],
+      [REV_WELSH_ONLY, 'cy-GB', [1, 0, 0]],
+      [REV_DENTAL, 'cy-GB', [0, 0, 1]]
+    ];
+
+    const search = async (query: Record<string, string | number>): Promise<SearchBody> => {
+      const res = await request(app)
+        .get('/v2/search')
+        .query({ mode: SearchMode.Smart, lang: 'en', ...query });
+      expect(res.status).toBe(200);
+      return res.body as SearchBody;
+    };
+
+    const searchVector = (vector: number[], model = 'model-a') =>
+      jest.mocked(embed).mockResolvedValue({ model, vectors: [Float32Array.from(vector)] });
+
+    beforeAll(async () => {
+      savedSearchConfig = { ...config.search };
+      for (const flag of SEARCH_FLAGS) config.search[flag] = false;
+      config.search.meaning = true;
+      config.search.modelServiceUrl = 'https://model.test';
+
+      const ds = dbManager.getPublisherDataSource();
+      for (const [revisionId, language, vector] of embeddings) {
+        await ds.query(
+          `INSERT INTO search_embedding (revision_id, language, model, text_hash, vector) VALUES ($1, $2, 'model-a', 'h', $3)`,
+          [revisionId, language, vector]
+        );
+      }
+    });
+
+    afterAll(async () => {
+      Object.assign(config.search, savedSearchConfig);
+      await dbManager.getPublisherDataSource().query('DELETE FROM search_embedding');
+      clearMeaningCache();
+    });
+
+    beforeEach(() => {
+      clearMeaningCache();
+      jest.mocked(embed).mockReset();
+      searchVector(HEALTH);
+    });
+
+    it('finds datasets by meaning when none has the words, best first, and says they are only related', async () => {
+      const body = await search({ keywords: 'teeth' });
+
+      expect(embed).toHaveBeenCalledWith('query', ['teeth']);
+      expect(idsOf(body)).toEqual([DS_DENTAL, DS_WELSH_ONLY, DS_BUSES]);
+      expect(body.count).toBe(3);
+      expect(body.confidence).toBe('related');
+      expect(body.data[0].match_title).toBe('Dental appointments in Cardiff');
+    });
+
+    it('merges what it finds by meaning with the keyword results by reciprocal rank fusion', async () => {
+      const body = await search({ keywords: 'bus' });
+
+      // bus: 1/61 for its keyword rank + 1/63 for its meaning rank; dental 1/61; Welsh-only 1/62
+      expect(idsOf(body)).toEqual([DS_BUSES, DS_DENTAL, DS_WELSH_ONLY]);
+      expect(body.count).toBe(3);
+      expect(body.confidence).toBe('match');
+      expect(body.data[0].match_title).toContain('<mark>');
+    });
+
+    it('pages the merged results', async () => {
+      const body = await search({ keywords: 'teeth', page_number: 2, page_size: 1 });
+
+      expect(idsOf(body)).toEqual([DS_WELSH_ONLY]);
+      expect(body.count).toBe(3);
+    });
+
+    it("uses the embeddings of the site's language", async () => {
+      const body = await search({ keywords: 'dannedd', lang: 'cy' });
+
+      expect(idsOf(body)).toEqual([DS_WELSH_ONLY, DS_DENTAL]);
+    });
+
+    it('ignores embeddings from another model', async () => {
+      searchVector(HEALTH, 'model-b');
+
+      const body = await search({ keywords: 'teeth' });
+
+      expect(body.data).toEqual([]);
+      expect(body.count).toBe(0);
+      expect(body.confidence).toBeUndefined();
+    });
+
+    it('returns the keyword results alone, without confidence, when search by meaning finds nothing', async () => {
+      searchVector(HEALTH, 'model-b');
+
+      const body = await search({ keywords: 'bus' });
+
+      expect(idsOf(body)).toEqual([DS_BUSES]);
+      expect(body.confidence).toBeUndefined();
+    });
+
+    it('leaves out an embedding of the wrong length rather than the rest', async () => {
+      const ds = dbManager.getPublisherDataSource();
+      const update = `UPDATE search_embedding SET vector = $2 WHERE revision_id = $1 AND language = 'en-GB'`;
+      await ds.query(update, [REV_DENTAL, [1, 0]]);
+      try {
+        const body = await search({ keywords: 'teeth' });
+
+        expect(idsOf(body)).toEqual([DS_WELSH_ONLY, DS_BUSES]);
+      } finally {
+        await ds.query(update, [REV_DENTAL, [1, 0, 0]]);
+      }
+    });
+
+    it('does not find a dataset the site stopped showing after the embeddings were loaded', async () => {
+      await search({ keywords: 'teeth' });
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query('UPDATE revision SET unpublished_at = now() WHERE id = $1', [REV_DENTAL]);
+      try {
+        const body = await search({ keywords: 'teeth' });
+
+        expect(idsOf(body)).toEqual([DS_WELSH_ONLY, DS_BUSES]);
+        expect(body.count).toBe(2);
+      } finally {
+        await ds.query('UPDATE revision SET unpublished_at = NULL WHERE id = $1', [REV_DENTAL]);
+      }
+    });
+
+    it('returns the keyword results alone when the model service fails', async () => {
+      jest.mocked(embed).mockRejectedValue(new Error('down'));
+      const withMeaning = await search({ keywords: 'bus' });
+
+      config.search.meaning = false;
+      try {
+        const withoutMeaning = await search({ keywords: 'bus' });
+        expect(withMeaning).toEqual(withoutMeaning);
+        expect(idsOf(withMeaning)).toEqual([DS_BUSES]);
+      } finally {
+        config.search.meaning = true;
+      }
+    });
+
+    it('does not call the model service when search by meaning is off or has no URL', async () => {
+      config.search.meaning = false;
+      await search({ keywords: 'bus' });
+      config.search.meaning = true;
+      config.search.modelServiceUrl = '';
+      await search({ keywords: 'bus' });
+      config.search.modelServiceUrl = 'https://model.test';
+
+      expect(embed).not.toHaveBeenCalled();
+    });
+
+    it('searches by meaning for the corrected search when spelling corrects it', async () => {
+      config.search.spelling = true;
+      try {
+        const body = await search({ keywords: 'appointmnets' });
+
+        expect(body.searched).toBe('appointments');
+        expect(embed).toHaveBeenLastCalledWith('query', ['appointments']);
+        expect(idsOf(body)[0]).toBe(DS_DENTAL);
+        expect(body.confidence).toBe('match');
+      } finally {
+        config.search.spelling = false;
       }
     });
   });

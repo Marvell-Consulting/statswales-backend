@@ -5,8 +5,9 @@ import { UserGroup } from '../../../src/entities/user/user-group';
 import { UserGroupRole } from '../../../src/entities/user/user-group-role';
 import { GroupRole } from '../../../src/enums/group-role';
 import BlobStorage from '../../../src/services/blob-storage';
-import { embed, modelServiceConfigured } from '../../../src/services/model-service';
+import { embed, modelName, modelServiceConfigured } from '../../../src/services/model-service';
 import {
+  backfillEmbeddings,
   deleteRevisionEmbeddings,
   documentText,
   embedRevision,
@@ -24,6 +25,7 @@ BlobStorage.prototype.loadBuffer = jest.fn();
 
 jest.mock('../../../src/services/model-service', () => ({
   embed: jest.fn(),
+  modelName: jest.fn(),
   modelServiceConfigured: jest.fn()
 }));
 
@@ -35,6 +37,9 @@ const REV_1 = '66666666-6666-4666-8666-aaaaaaaaaaa1';
 const DT_1 = '66666666-6666-4666-8666-bbbbbbbbbbb1';
 const REV_2 = '66666666-6666-4666-8666-aaaaaaaaaaa2';
 const DT_2 = '66666666-6666-4666-8666-bbbbbbbbbbb2';
+// scheduled to publish tomorrow
+const REV_3 = '66666666-6666-4666-8666-aaaaaaaaaaa3';
+const DT_3 = '66666666-6666-4666-8666-bbbbbbbbbbb3';
 
 type EmbeddingRow = { revision_id: string; language: string; model: string; text_hash: string; vector: number[] };
 
@@ -86,6 +91,17 @@ describe('search embeddings', () => {
       title: { en: 'Bus journeys, updated', cy: 'Teithiau bws, wedi diweddaru' },
       summary: { en: 'Passengers by month', cy: 'Teithwyr fesul mis' }
     });
+    await addPublishedRevision({
+      user,
+      datasetId: DS,
+      revisionId: REV_3,
+      dataTableId: DT_3,
+      previousRevisionId: REV_2,
+      revisionIndex: 3,
+      publishAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      title: { en: 'Bus journeys, next', cy: 'Teithiau bws, nesaf' },
+      summary: { en: 'Passengers by week', cy: 'Teithwyr fesul wythnos' }
+    });
   });
 
   beforeEach(async () => {
@@ -93,6 +109,7 @@ describe('search embeddings', () => {
     await Revision.update(REV_2, { unpublishedAt: null });
     jest.mocked(embed).mockReset().mockImplementation(embedByLength('model-a'));
     jest.mocked(modelServiceConfigured).mockReset().mockReturnValue(true);
+    jest.mocked(modelName).mockReset().mockResolvedValue('model-a');
   });
 
   it('joins a title and summary as the model was tested with', () => {
@@ -129,6 +146,40 @@ describe('search embeddings', () => {
       await embedRevision(REV_1);
 
       expect((await rows(REV_1)).map((r) => r.model)).toEqual(['model-b', 'model-b']);
+    });
+
+    it("removes the revision's embeddings when it has no text left to embed", async () => {
+      await embedRevision(REV_1);
+      const ds = dbManager.getPublisherDataSource();
+      const saved = (await ds.query('SELECT language, title, summary FROM revision_metadata WHERE revision_id = $1', [
+        REV_1
+      ])) as { language: string; title: string; summary: string }[];
+      try {
+        await ds.query('UPDATE revision_metadata SET title = NULL, summary = NULL WHERE revision_id = $1', [REV_1]);
+
+        expect(await embedRevision(REV_1)).toEqual({ model: '', rows: 0 });
+
+        expect(await rows(REV_1)).toEqual([]);
+      } finally {
+        for (const m of saved) {
+          await ds.query(
+            'UPDATE revision_metadata SET title = $3, summary = $4 WHERE revision_id = $1 AND language = $2',
+            [REV_1, m.language, m.title, m.summary]
+          );
+        }
+      }
+    });
+
+    it('stores nothing for a revision unpublished while it was being embedded', async () => {
+      await embedRevision(REV_2);
+      jest.mocked(embed).mockImplementation(async (kind, texts) => {
+        await Revision.update(REV_2, { unpublishedAt: new Date() });
+        return embedByLength('model-a')(kind, texts);
+      });
+
+      expect(await embedRevision(REV_2)).toEqual({ model: 'model-a', rows: 0 });
+
+      expect(await rows(REV_2)).toEqual([]);
     });
 
     it("leaves the revision's embeddings as they were if the model service fails", async () => {
@@ -224,6 +275,129 @@ describe('search embeddings', () => {
       await waitFor(async () => error.mock.calls.length > 0);
       expect(error).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining(REV_1));
       error.mockRestore();
+    });
+  });
+
+  describe('backfillEmbeddings', () => {
+    const embeddedRevisions = async (): Promise<string[]> => [...new Set((await rows()).map((r) => r.revision_id))];
+
+    it('embeds the revision each dataset shows and any scheduled revision, but not older ones', async () => {
+      const result = await backfillEmbeddings();
+
+      expect(result).toEqual({ model: 'model-a', revisions: 2, embedded: 2, failed: 0, removed: 0 });
+      expect(await embeddedRevisions()).toEqual([REV_2, REV_3]);
+    });
+
+    it('embeds a revision the site will show once its approval time passes', async () => {
+      const ds = dbManager.getPublisherDataSource();
+      const [saved] = (await ds.query('SELECT approved_at, publish_at FROM revision WHERE id = $1', [REV_3])) as {
+        approved_at: Date;
+        publish_at: Date;
+      }[];
+      try {
+        await ds.query(
+          `UPDATE revision SET approved_at = now() + interval '1 hour', publish_at = now() - interval '1 hour' WHERE id = $1`,
+          [REV_3]
+        );
+
+        await backfillEmbeddings();
+
+        expect(await embeddedRevisions()).toEqual([REV_2, REV_3]);
+      } finally {
+        await ds.query('UPDATE revision SET approved_at = $2, publish_at = $3 WHERE id = $1', [
+          REV_3,
+          saved.approved_at,
+          saved.publish_at
+        ]);
+      }
+    });
+
+    it('leaves revisions alone when their embeddings are from the same model and text', async () => {
+      await backfillEmbeddings();
+      jest.mocked(embed).mockClear();
+
+      const result = await backfillEmbeddings();
+
+      expect(embed).not.toHaveBeenCalled();
+      expect(result).toEqual({ model: 'model-a', revisions: 2, embedded: 0, failed: 0, removed: 0 });
+    });
+
+    it('embeds a revision again when its text has changed', async () => {
+      await backfillEmbeddings();
+      const ds = dbManager.getPublisherDataSource();
+      const [{ title }] = (await ds.query(
+        `SELECT title FROM revision_metadata WHERE revision_id = $1 AND language = 'en-GB'`,
+        [REV_2]
+      )) as { title: string }[];
+      try {
+        await ds.query(
+          `UPDATE revision_metadata SET title = 'Bus trips' WHERE revision_id = $1 AND language = 'en-GB'`,
+          [REV_2]
+        );
+
+        const result = await backfillEmbeddings();
+
+        expect(result.embedded).toBe(1);
+        expect(jest.mocked(embed).mock.calls.at(-1)?.[1]).toContain('Bus trips. Passengers by month');
+      } finally {
+        await ds.query(`UPDATE revision_metadata SET title = $2 WHERE revision_id = $1 AND language = 'en-GB'`, [
+          REV_2,
+          title
+        ]);
+      }
+    });
+
+    it('replaces embeddings from another model', async () => {
+      await backfillEmbeddings();
+      jest.mocked(modelName).mockResolvedValue('model-b');
+      jest.mocked(embed).mockImplementation(embedByLength('model-b'));
+
+      const result = await backfillEmbeddings();
+
+      expect(result.embedded).toBe(2);
+      expect(new Set((await rows()).map((r) => r.model))).toEqual(new Set(['model-b']));
+    });
+
+    it('removes the embeddings of revisions the site no longer shows or will show', async () => {
+      await embedRevision(REV_1);
+      await embedRevision(REV_2);
+      await Revision.update(REV_2, { unpublishedAt: new Date() });
+
+      const result = await backfillEmbeddings();
+
+      expect(result.removed).toBe(2);
+      // with REV_2 unpublished, the site falls back to REV_1
+      expect(await embeddedRevisions()).toEqual([REV_1, REV_3]);
+    });
+
+    it('carries on past a revision that fails, and counts it', async () => {
+      jest.mocked(embed).mockRejectedValueOnce(new Error('down'));
+      const error = jest.spyOn(logger, 'error').mockImplementation(() => logger);
+
+      const result = await backfillEmbeddings();
+
+      expect(result).toMatchObject({ embedded: 1, failed: 1 });
+      expect(error).toHaveBeenCalledTimes(1);
+      error.mockRestore();
+    });
+
+    it('stops after too many failures in a row', async () => {
+      jest.mocked(embed).mockRejectedValue(new Error('down'));
+      const error = jest.spyOn(logger, 'error').mockImplementation(() => logger);
+
+      await expect(backfillEmbeddings({ maxFailuresInARow: 1 })).rejects.toThrow('stopped after 1 failures in a row');
+
+      expect(embed).toHaveBeenCalledTimes(1);
+      error.mockRestore();
+    });
+
+    it('fails before changing anything when the model service cannot be reached', async () => {
+      await embedRevision(REV_1);
+      jest.mocked(modelName).mockRejectedValue(new Error('down'));
+
+      await expect(backfillEmbeddings()).rejects.toThrow('down');
+
+      expect(await embeddedRevisions()).toEqual([REV_1]);
     });
   });
 });

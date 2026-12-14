@@ -16,6 +16,21 @@ export const modelServiceConfigured = (): boolean => config.search.meaning && co
 const isVector = (v: unknown): v is number[] =>
   Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'number' && Number.isFinite(x));
 
+const serviceUrl = (path: string): URL => {
+  if (!config.search.modelServiceUrl) throw new Error('the model service is not configured');
+  return new URL(path, config.search.modelServiceUrl);
+};
+
+// The name of the model the model service is running, from its health check.
+export const modelName = async (timeoutMs: number = config.search.modelTimeoutMs): Promise<string> => {
+  const res = await fetch(serviceUrl('/health'), { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`the model service answered ${res.status}`);
+  const body = (await res.json().catch(() => null)) as { model?: unknown } | null;
+  const model = body?.model;
+  if (typeof model !== 'string' || !model) throw new Error('the model service did not give its model name');
+  return model;
+};
+
 // Embeds each text, as a search (query) or as dataset text (document). Throws if the model service can't be reached,
 // answers with an error, answers with something that isn't one embedding for each text, or takes longer than
 // timeoutMs.
@@ -24,9 +39,7 @@ export const embed = async (
   texts: string[],
   timeoutMs: number = config.search.modelTimeoutMs
 ): Promise<Embeddings> => {
-  if (!config.search.modelServiceUrl) throw new Error('the model service is not configured');
-
-  const res = await fetch(new URL('/embed', config.search.modelServiceUrl), {
+  const res = await fetch(serviceUrl('/embed'), {
     method: 'POST',
     // eslint-disable-next-line @typescript-eslint/naming-convention
     headers: { 'Content-Type': 'application/json' },
