@@ -1,0 +1,153 @@
+name: Model service
+
+# Tests the model service in model-service/, and builds its image. A push to main publishes and signs the image.
+# It only runs when the model service changes, as the backend's image is built by docker-publish.yml.
+
+on:
+  push:
+    branches: ['main']
+    paths: ['model-service/**', '.github/workflows/model-service.yml']
+  pull_request:
+    branches: ['main']
+    paths: ['model-service/**', '.github/workflows/model-service.yml']
+  # Lets the build be run by hand from the Actions tab, for example to pick up a new base image.
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/marvell-consulting/statswales-model-service
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && format('model-service-manual-{0}', github.run_id) || format('model-service-{0}', github.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: model-service
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.x
+          cache: 'npm'
+          cache-dependency-path: model-service/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      # This is used to complete the identity challenge with sigstore/fulcio when running outside of PRs.
+      id-token: write
+      security-events: write
+
+    steps:
+      # A manual run publishes and signs the image with its sha tag, though it does not move `latest`. So only allow it on
+      # main, otherwise anyone with write access could publish an unreviewed branch.
+      - name: Only allow manual builds on main
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Manual model service builds are only allowed on main. Start it again and choose main under 'Use workflow from'."
+          exit 1
+
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install cosign
+        if: github.event_name != 'pull_request'
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.2'
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log into ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ${{ env.IMAGE }}
+          # `latest` only moves on a push to main. Deploys use the sha tag.
+          tags: |
+            type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=sha
+
+      # Azure runs amd64 only, so that is the only platform built.
+      - name: Build and push the image
+        id: build-and-push
+        uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0
+        with:
+          context: model-service
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=model-service
+          cache-to: type=gha,mode=max,scope=model-service
+
+      # On a pull request, start the built image and check it loads the model and embeds a search.
+      - name: Check the image works
+        if: github.event_name == 'pull_request'
+        env:
+          TAG: ${{ steps.meta.outputs.version }}
+        run: |
+          docker run -d --name model-service -p 8080:8080 "$IMAGE:$TAG"
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8080/health; then break; fi
+            sleep 1
+          done
+          echo
+          curl -sf http://127.0.0.1:8080/embed -H 'Content-Type: application/json' \
+            -d '{"kind":"query","texts":["people in work"]}' > embed.json
+          node -e "const r = require('./embed.json'); if (r.vectors[0].length !== 1024) process.exit(1); console.log(r.model, r.ms + ' ms')"
+          docker logs model-service
+
+      - name: Fail on Trivy vulnerability scanner CRITICAL
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          format: 'table'
+          severity: 'CRITICAL'
+
+      - name: Run Trivy vulnerability CRITICAL,HIGH
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+          exit-code: '0'
+          format: 'template'
+          template: '@/contrib/sarif.tpl'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload Trivy scan results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@820e3160e279568db735cee8ed8f8e77a6da7818 # v3.32.6
+        with:
+          sarif_file: 'trivy-results.sarif'
+          category: model-service-image
+
+      - name: Sign the published image
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.build-and-push.outputs.digest }}
+        run: echo "${TAGS}" | xargs -I {} cosign sign --yes {}@${DIGEST}

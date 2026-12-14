@@ -1,0 +1,36 @@
+// Starts the model service. src/settings.js lists its settings.
+import { createApp } from './app.js';
+import { loadEmbedder, QUERY_INSTRUCTION } from './embedder.js';
+import { readSettings } from './settings.js';
+
+const log = (entry) => console.log(JSON.stringify({ time: new Date().toISOString(), level: 'info', ...entry }));
+
+// Logs why the service can't run, then stops it, so the container's logs say what went wrong.
+const fail = (msg, err) => {
+  log({ level: 'error', msg, err: String(err?.stack ?? err) });
+  process.exit(1);
+};
+
+try {
+  const { port, modelDir, threads } = readSettings(process.env);
+
+  const started = performance.now();
+  const embedder = await loadEmbedder({ dir: modelDir, threads });
+  // The first embedding is slower, so make it here rather than in a search.
+  await embedder.embed([QUERY_INSTRUCTION + 'warm up']);
+  const loadMs = Math.round(performance.now() - started);
+
+  const server = createApp({ embedder, model: embedder.model, threads, loadMs, log });
+  server.on('error', (err) => fail('the model service stopped with an error', err));
+  server.listen(port, () => {
+    log({ msg: `model service listening on port ${port}`, model: embedder.model, threads, loadMs });
+  });
+
+  // Container Apps sends SIGTERM before it stops a replica. Finish the requests in hand, then stop.
+  process.on('SIGTERM', () => {
+    log({ msg: 'stopping' });
+    server.close(() => process.exit(0));
+  });
+} catch (err) {
+  fail('the model service could not start', err);
+}
