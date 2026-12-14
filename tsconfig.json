@@ -1,6 +1,6 @@
 {
   "extends": "@tsconfig/node24/tsconfig.json",
-  "exclude": ["./coverage", "./dist", "./test", "jest.config.ts", "eslint.config.mjs", "./scripts"],
+  "exclude": ["./coverage", "./dist", "./test", "./model-service", "jest.config.ts", "eslint.config.mjs", "./scripts"],
   "compilerOptions": {
     "rootDir": "src" /* Specify the root folder within your source files. */,
     "resolveJsonModule": true /* Enable importing .json files. */,

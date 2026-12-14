@@ -15,6 +15,8 @@ const config = defineConfig([
       '.vscode/**',
       'coverage/**',
       'dist/**',
+      // the model service has its own package and tests (model-service/README.md)
+      'model-service/**',
       'node_modules/**',
       '**/*.config.{mjs,ts}'
     ],
