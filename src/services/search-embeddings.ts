@@ -24,7 +24,8 @@ export const documentText = (title?: string | null, summary?: string | null): st
 const sha256 = (text: string): string => crypto.createHash('sha256').update(text).digest('hex');
 
 // Embeds a revision's title and summary in each language it has, and replaces any embeddings it had, from any model.
-// Throws if the model service fails, leaving the revision's embeddings as they were.
+// A revision with no text, or one unpublished while it was being embedded, is left with none. Throws if the model
+// service fails, leaving the revision's embeddings as they were.
 export const embedRevision = async (revisionId: string): Promise<{ model: string; rows: number }> => {
   const ds = dbManager.getPublisherDataSource();
   const metadata = (await ds.query(
@@ -35,7 +36,10 @@ export const embedRevision = async (revisionId: string): Promise<{ model: string
   const texts = metadata
     .map((m) => ({ language: m.language, text: documentText(m.title, m.summary) }))
     .filter((t) => t.text !== '');
-  if (texts.length === 0) return { model: '', rows: 0 };
+  if (texts.length === 0) {
+    await deleteRevisionEmbeddings(revisionId);
+    return { model: '', rows: 0 };
+  }
 
   const { model, vectors } = await embed(
     'document',
@@ -43,8 +47,15 @@ export const embedRevision = async (revisionId: string): Promise<{ model: string
     REVISION_TIMEOUT_MS
   );
 
-  await ds.transaction(async (em) => {
+  return ds.transaction(async (em) => {
     await em.query('DELETE FROM search_embedding WHERE revision_id = $1', [revisionId]);
+    // unpublishing marks the revision before deleting its embeddings, so if it is marked now its embeddings must not
+    // be stored, and if it is marked after this, they are deleted after it
+    const live = (await em.query('SELECT 1 FROM revision WHERE id = $1 AND unpublished_at IS NULL', [
+      revisionId
+    ])) as unknown[];
+    if (live.length === 0) return { model, rows: 0 };
+
     for (const [i, t] of texts.entries()) {
       await em.query(
         `INSERT INTO search_embedding (revision_id, language, model, text_hash, vector)
@@ -52,9 +63,8 @@ export const embedRevision = async (revisionId: string): Promise<{ model: string
         [revisionId, t.language, model, sha256(t.text), Array.from(vectors[i])]
       );
     }
+    return { model, rows: texts.length };
   });
-
-  return { model, rows: texts.length };
 };
 
 export const deleteRevisionEmbeddings = async (revisionId: string): Promise<void> => {
@@ -117,8 +127,8 @@ export const indexOnUnpublish = async (datasetId: string, unpublishedRevisionId:
     );
 };
 
-// The revisions that need embeddings: the one each dataset shows, as in shownRevision, and any approved and scheduled
-// to publish later, so they are ready when they are published.
+// The revisions that need embeddings: the one each dataset shows, as in shownRevision, and any approved revision the
+// site will show later, once its publish or approval time passes, so its embeddings are ready.
 const REVISIONS_TO_EMBED = `
   SELECT id FROM (
     SELECT DISTINCT ON (dataset_id) id FROM revision
@@ -126,14 +136,15 @@ const REVISIONS_TO_EMBED = `
      ORDER BY dataset_id, publish_at DESC
   ) shown
   UNION
-  SELECT id FROM revision WHERE approved_at IS NOT NULL AND publish_at >= now() AND unpublished_at IS NULL`;
+  SELECT id FROM revision
+   WHERE approved_at IS NOT NULL AND unpublished_at IS NULL AND (publish_at >= now() OR approved_at >= now())`;
 
 const DEFAULT_MAX_FAILURES_IN_A_ROW = 5;
 const PROGRESS_EVERY = 50;
 
 export interface BackfillResult {
   model: string;
-  // revisions that need embeddings
+  // revisions that need embeddings, whether or not they are up to date
   revisions: number;
   // revisions embedded in this run
   embedded: number;

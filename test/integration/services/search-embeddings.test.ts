@@ -148,6 +148,40 @@ describe('search embeddings', () => {
       expect((await rows(REV_1)).map((r) => r.model)).toEqual(['model-b', 'model-b']);
     });
 
+    it("removes the revision's embeddings when it has no text left to embed", async () => {
+      await embedRevision(REV_1);
+      const ds = dbManager.getPublisherDataSource();
+      const saved = (await ds.query('SELECT language, title, summary FROM revision_metadata WHERE revision_id = $1', [
+        REV_1
+      ])) as { language: string; title: string; summary: string }[];
+      try {
+        await ds.query('UPDATE revision_metadata SET title = NULL, summary = NULL WHERE revision_id = $1', [REV_1]);
+
+        expect(await embedRevision(REV_1)).toEqual({ model: '', rows: 0 });
+
+        expect(await rows(REV_1)).toEqual([]);
+      } finally {
+        for (const m of saved) {
+          await ds.query(
+            'UPDATE revision_metadata SET title = $3, summary = $4 WHERE revision_id = $1 AND language = $2',
+            [REV_1, m.language, m.title, m.summary]
+          );
+        }
+      }
+    });
+
+    it('stores nothing for a revision unpublished while it was being embedded', async () => {
+      await embedRevision(REV_2);
+      jest.mocked(embed).mockImplementation(async (kind, texts) => {
+        await Revision.update(REV_2, { unpublishedAt: new Date() });
+        return embedByLength('model-a')(kind, texts);
+      });
+
+      expect(await embedRevision(REV_2)).toEqual({ model: 'model-a', rows: 0 });
+
+      expect(await rows(REV_2)).toEqual([]);
+    });
+
     it("leaves the revision's embeddings as they were if the model service fails", async () => {
       await embedRevision(REV_1);
       jest.mocked(embed).mockRejectedValue(new Error('down'));
@@ -250,6 +284,30 @@ describe('search embeddings', () => {
 
       expect(result).toEqual({ model: 'model-a', revisions: 2, embedded: 2, failed: 0, removed: 0 });
       expect(await embeddedRevisions()).toEqual([REV_2, REV_3]);
+    });
+
+    it('embeds a revision the site will show once its approval time passes', async () => {
+      const ds = dbManager.getPublisherDataSource();
+      const [saved] = (await ds.query('SELECT approved_at, publish_at FROM revision WHERE id = $1', [REV_3])) as {
+        approved_at: Date;
+        publish_at: Date;
+      }[];
+      try {
+        await ds.query(
+          `UPDATE revision SET approved_at = now() + interval '1 hour', publish_at = now() - interval '1 hour' WHERE id = $1`,
+          [REV_3]
+        );
+
+        await backfillEmbeddings();
+
+        expect(await embeddedRevisions()).toEqual([REV_2, REV_3]);
+      } finally {
+        await ds.query('UPDATE revision SET approved_at = $2, publish_at = $3 WHERE id = $1', [
+          REV_3,
+          saved.approved_at,
+          saved.publish_at
+        ]);
+      }
     });
 
     it('leaves revisions alone when their embeddings are from the same model and text', async () => {
