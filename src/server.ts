@@ -8,6 +8,7 @@ import { initPassport } from './middleware/passport-auth';
 import { dbManager } from './db/database-manager';
 import { markStartupComplete, markStartupPending, retryWhileDatabaseUnreachable } from './utils/startup';
 import { startMemoryMonitor } from './services/memory-monitor';
+import { loadWordListsOnStart } from './services/search-word-lists';
 
 // Without these, an unawaited promise rejection (e.g. an abandoned pg pool acquisition)
 // terminates the process under Node's default --unhandled-rejections=throw, with no log
@@ -53,6 +54,8 @@ async function start(): Promise<void> {
       await dbManager.runMigrations();
     }
   });
+  // after the migrations, which make the search tables, and before the server is ready, so smart search has its lists
+  await loadWordListsOnStart();
   await dbManager.initEntitySubscriber();
   await initPassport();
   markStartupComplete();
