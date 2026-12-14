@@ -22,7 +22,7 @@ It runs as its own container, apart from the backend, because the model needs ab
 - It returns `{ "model": "...", "vectors": [[1,024 numbers], ...], "ms": 41.5 }`, one vector for each text, in the order sent. Each vector has length 1, so the dot product of 2 vectors is their cosine similarity.
 - Each text is embedded on its own, and one request at a time.
 - `model` names the model that made the vectors. Store it with each embedding, and only compare embeddings from the same model.
-- A bad request gets a 400, a body over 5 MB a 413, and a failure a 500.
+- A bad request gets a 400, a body over 5 MB a 413, and a failure a 500. If 20 requests are already waiting behind the one being embedded, it answers 503, so try again shortly.
 
 ## Settings
 
@@ -31,6 +31,8 @@ It runs as its own container, apart from the backend, because the model needs ab
 | `PORT` | `8080` | The port to listen on |
 | `MODEL_DIR` | `/app/model` | The folder holding the model files |
 | `THREADS` | `1` | The processor threads the model uses for each embedding |
+
+The service stops at once with an error in its log if a setting is not valid.
 
 ## The model
 

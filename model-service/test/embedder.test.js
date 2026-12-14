@@ -38,6 +38,10 @@ describe('meanPool', () => {
     assert.ok(Math.abs(v[0] - Math.SQRT1_2) < 1e-6);
     assert.ok(Math.abs(v[1] - Math.SQRT1_2) < 1e-6);
   });
+
+  test('refuses an all-zero result rather than give a vector of NaN', () => {
+    assert.throws(() => meanPool(new Float32Array(4), 2, 2), /length 0/);
+  });
 });
 
 describe('createEmbedder', () => {

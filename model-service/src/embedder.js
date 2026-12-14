@@ -33,6 +33,7 @@ export const meanPool = (data, length, dim) => {
     norm += v[k] * v[k];
   }
   norm = Math.sqrt(norm);
+  if (!(norm > 0)) throw new Error('the model gave an embedding of length 0, which cannot be scaled to length 1');
   for (let k = 0; k < dim; k++) v[k] /= norm;
   return v;
 };

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { after, before, describe, test } from 'node:test';
 
 import { createApp } from '../src/app.js';
@@ -110,6 +111,48 @@ describe('the model service', () => {
     assert.equal((await fetch(`${ctx.url}/embed`)).status, 404);
     assert.equal((await fetch(`${ctx.url}/other`, { method: 'POST' })).status, 404);
   });
+
+  test('answers /health and /embed with a query string too', async () => {
+    assert.equal((await fetch(`${ctx.url}/health?check=1`)).status, 200);
+    const res = await fetch(`${ctx.url}/embed?from=test`, {
+      method: 'POST',
+      body: JSON.stringify({ kind: 'query', texts: ['a'] })
+    });
+    assert.equal(res.status, 200);
+  });
+
+  test('refuses more than 100 texts by saying so, whatever the texts are', async () => {
+    const res = await post(ctx.url, { kind: 'document', texts: Array(101).fill(2) });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /100/);
+  });
+});
+
+describe('a client that disconnects while sending its body', () => {
+  test('is dropped without an error being logged, and the service carries on', async () => {
+    const embedder = fakeEmbedder();
+    const ctx = await start({ embedder });
+    try {
+      await new Promise((resolve) => {
+        const req = http.request(`${ctx.url}/embed`, { method: 'POST', headers: { 'Content-Length': '1000' } });
+        req.on('error', () => resolve());
+        req.write('{"kind": "query", ');
+        setTimeout(() => {
+          req.destroy();
+          resolve();
+        }, 20);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.deepEqual(
+        ctx.logs.filter((entry) => entry.level === 'error'),
+        []
+      );
+      assert.equal((await post(ctx.url, { kind: 'query', texts: ['a'] })).status, 200);
+      assert.deepEqual(embedder.calls, [[QUERY_INSTRUCTION + 'a']]);
+    } finally {
+      ctx.server.close();
+    }
+  });
 });
 
 describe('when embedding fails', () => {
@@ -154,6 +197,39 @@ describe('several requests at once', () => {
       );
       assert.equal(most, 1);
     } finally {
+      ctx.server.close();
+    }
+  });
+
+  test('get a 503 once too many are waiting, without being embedded', async () => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    const embedder = fakeEmbedder({
+      embed: async (texts) => {
+        await gate;
+        embedder.calls.push(texts);
+        return texts.map(() => Float32Array.from([1]));
+      }
+    });
+    const ctx = await start({ embedder, maxWaiting: 2 });
+    // if nothing is refused, open the gate anyway, so the test fails rather than waits for ever
+    const safety = setTimeout(() => release(), 1000);
+    try {
+      // 1 being embedded and 2 waiting
+      const accepted = ['a', 'b', 'c'].map((t) => post(ctx.url, { kind: 'document', texts: [t] }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const refused = await post(ctx.url, { kind: 'document', texts: ['d'] });
+      assert.equal(refused.status, 503);
+      release();
+      assert.deepEqual(
+        (await Promise.all(accepted)).map((r) => r.status),
+        [200, 200, 200]
+      );
+      assert.deepEqual(embedder.calls, [['a'], ['b'], ['c']]);
+      // once the queue has emptied, requests are accepted again
+      assert.equal((await post(ctx.url, { kind: 'document', texts: ['e'] })).status, 200);
+    } finally {
+      clearTimeout(safety);
       ctx.server.close();
     }
   });
