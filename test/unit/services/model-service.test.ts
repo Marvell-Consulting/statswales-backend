@@ -1,3 +1,6 @@
+import http from 'node:http';
+import { AddressInfo } from 'node:net';
+
 import { config } from '../../../src/config';
 import { embed, modelServiceConfigured } from '../../../src/services/model-service';
 
@@ -6,6 +9,7 @@ jest.mock('../../../src/config', () => ({
 }));
 
 const fetchMock = jest.fn();
+const realFetch = global.fetch;
 
 const answer = (status: number, body: unknown): Response =>
   ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
@@ -94,6 +98,24 @@ describe('the model service client', () => {
       );
 
       await expect(embed('query', ['a'], 20)).rejects.toThrow();
+    });
+
+    it('gives up after the time limit when the answer starts but never finishes', async () => {
+      global.fetch = realFetch;
+      const server = http.createServer((_req, res) => {
+        res.writeHead(200, ['Content-Type', 'application/json']);
+        res.write('{"model":');
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      config.search.modelServiceUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      try {
+        const started = Date.now();
+        await expect(embed('query', ['a'], 100)).rejects.toThrow();
+        expect(Date.now() - started).toBeLessThan(2000);
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
     });
 
     it('fails without calling the model service when it is not configured', async () => {

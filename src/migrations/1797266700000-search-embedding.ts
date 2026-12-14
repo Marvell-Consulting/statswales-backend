@@ -1,8 +1,9 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-// Embeddings of each revision's title and summary, for smart search's search by meaning (SW-1374). There is one
-// row for each revision, language and model, so embeddings from a new model can be added before the old ones are
-// removed, and searches only compare embeddings from the same model. text_hash is the sha256 of the text that was
+// Embeddings of each revision's title and summary, for smart search's search by meaning (SW-1374). Each row records
+// the model that made it, and a search only uses embeddings from the model the model service is running, as
+// embeddings from different models can't be compared. Embedding a revision again replaces its rows from every model,
+// and a backfill re-embeds every revision after a change of model. text_hash is the sha256 of the text that was
 // embedded, so a later run can tell whether the text has changed. The vectors are plain real arrays: each backend
 // replica scores them in memory, so pgvector isn't needed. Rows go with their revision.
 export class SearchEmbedding1797266700000 implements MigrationInterface {

@@ -195,8 +195,10 @@ describe('search embeddings', () => {
 
       await indexOnUnpublish(DS, REV_2);
 
-      await waitFor(async () => (await rows(REV_1)).every((r) => r.model === 'model-b'));
-      expect(await rows(REV_1)).toHaveLength(2);
+      await waitFor(async () => {
+        const stored = await rows(REV_1);
+        return stored.length === 2 && stored.every((r) => r.model === 'model-b');
+      });
     });
 
     it("deletes the unpublished revision's embeddings even when search by meaning is off, without embedding anything", async () => {
