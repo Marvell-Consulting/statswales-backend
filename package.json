@@ -43,6 +43,8 @@
     "cleanup:old-cubes:js": "node ./dist/jobs/cleanup-old-cubes.js",
     "search:load-words": "ts-node ./src/jobs/load-search-words.ts",
     "search:load-words:js": "node ./dist/jobs/load-search-words.js",
+    "search:backfill-embeddings": "ts-node ./src/jobs/backfill-search-embeddings.ts",
+    "search:backfill-embeddings:js": "node ./dist/jobs/backfill-search-embeddings.js",
     "init:ci": "typeorm migration:run -d ./dist/db/publisher-source.js && npm run seed:required:js && node ./dist/seeders/tests/seed.js",
     "init:prod": "typeorm migration:run -d ./dist/db/publisher-source.js && npm run seed:required:js"
   },
