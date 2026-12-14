@@ -53,4 +53,17 @@ describe('loadWordListsOnStart', () => {
 
     await expect(loadWordListsOnStart()).resolves.toBeUndefined();
   });
+
+  it('tries the load again when the database could not be reached', async () => {
+    config.search.spelling = true;
+    const unreachable = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    jest.mocked(loadWelshWordForms).mockRejectedValueOnce(unreachable);
+    const sleep = jest.fn().mockResolvedValue(undefined);
+
+    await loadWordListsOnStart({ sleep });
+
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(loadWelshWordForms).toHaveBeenCalledTimes(2);
+    expect(loadEnglishWords).toHaveBeenCalledTimes(1);
+  });
 });
