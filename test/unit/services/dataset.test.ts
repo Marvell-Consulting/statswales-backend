@@ -146,6 +146,13 @@ jest.mock('../../../src/dtos/tasklist-state-dto', () => ({
   TasklistStateDTO: { fromDataset: (...a: unknown[]) => mockTasklistFromDataset(...a) }
 }));
 
+const mockIndexOnApproval = jest.fn();
+const mockIndexOnUnpublish = jest.fn();
+jest.mock('../../../src/services/search-embeddings', () => ({
+  indexOnApproval: (...a: unknown[]) => mockIndexOnApproval(...a),
+  indexOnUnpublish: (...a: unknown[]) => mockIndexOnUnpublish(...a)
+}));
+
 const mockCreateAllCubeFiles = jest.fn();
 jest.mock('../../../src/services/cube-builder', () => ({
   createAllCubeFiles: (...a: unknown[]) => mockCreateAllCubeFiles(...a)
@@ -556,6 +563,18 @@ describe('DatasetService', () => {
       expect(result).toEqual({ id: 'ds-1', published: true });
     });
 
+    it('indexes the approved revision for search by meaning once it is published', async () => {
+      mockRevApprovePublication.mockResolvedValue({ id: 'rev-1' });
+      mockDatasetPublish.mockResolvedValue({ id: 'ds-1', published: true });
+
+      await service.approvePublication('ds-1', 'rev-1', user);
+
+      expect(mockIndexOnApproval).toHaveBeenCalledWith('rev-1');
+      expect(mockIndexOnApproval.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockDatasetPublish.mock.invocationCallOrder[0]
+      );
+    });
+
     it('marks the build failed and throws a generic 500 when the cube build fails, without publishing', async () => {
       mockCreateAllCubeFiles.mockRejectedValueOnce(new Error('duplicate key value violates unique constraint'));
 
@@ -791,11 +810,20 @@ describe('DatasetService', () => {
       expect(result).toBe(approvedTask);
     });
 
+    it('removes the unpublished revision from search by meaning, even if the new draft fails to build', async () => {
+      mockCreateAllCubeFiles.mockRejectedValueOnce(new Error('build failed'));
+
+      await expect(service.approveUnpublish('ds-1', 'task-1', user)).rejects.toThrow('build failed');
+
+      expect(mockIndexOnUnpublish).toHaveBeenCalledWith('ds-1', 'pub-1');
+    });
+
     it('does not build the cube when the transaction fails', async () => {
       mockTaskUpdate.mockRejectedValueOnce(new Error('update failed'));
 
       await expect(service.approveUnpublish('ds-1', 'task-1', user)).rejects.toThrow('update failed');
       expect(mockCreateAllCubeFiles).not.toHaveBeenCalled();
+      expect(mockIndexOnUnpublish).not.toHaveBeenCalled();
     });
 
     it('throws when the dataset has no published revision', async () => {
