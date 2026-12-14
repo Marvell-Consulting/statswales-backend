@@ -35,7 +35,10 @@ export const embed = async (
   });
   if (!res.ok) throw new Error(`the model service answered ${res.status}`);
 
-  const body = (await res.json()) as { model?: unknown; vectors?: unknown };
+  const notEmbeddings = new Error('the model service gave an answer that is not embeddings');
+  const body = (await res.json().catch(() => {
+    throw notEmbeddings;
+  })) as { model?: unknown; vectors?: unknown } | null;
   const { model, vectors } = body ?? {};
   if (
     typeof model !== 'string' ||
@@ -45,7 +48,7 @@ export const embed = async (
     !vectors.every(isVector) ||
     vectors.some((v) => v.length !== vectors[0].length)
   ) {
-    throw new Error('the model service gave an answer that is not embeddings');
+    throw notEmbeddings;
   }
 
   return { model, vectors: vectors.map((v) => Float32Array.from(v)) };

@@ -98,6 +98,8 @@ describe('search embeddings', () => {
   it('joins a title and summary as the model was tested with', () => {
     expect(documentText('Bus journeys', 'Passengers by quarter')).toBe('Bus journeys. Passengers by quarter');
     expect(documentText('Bus journeys', null)).toBe('Bus journeys.');
+    expect(documentText(null, 'Passengers by quarter')).toBe('Passengers by quarter');
+    expect(documentText('  ', ' ')).toBe('');
     expect(documentText(null, null)).toBe('');
   });
 
@@ -175,7 +177,7 @@ describe('search embeddings', () => {
   });
 
   describe('indexOnUnpublish', () => {
-    it("deletes the unpublished revision's embeddings, and embeds the revision the site falls back to if it has none", async () => {
+    it("deletes the unpublished revision's embeddings, and embeds the revision the site falls back to", async () => {
       await embedRevision(REV_2);
       await Revision.update(REV_2, { unpublishedAt: new Date() });
 
@@ -185,16 +187,15 @@ describe('search embeddings', () => {
       await waitFor(async () => (await rows(REV_1)).length === 2);
     });
 
-    it('leaves the fallback revision alone when it already has embeddings', async () => {
+    it('embeds the fallback revision again even when it has embeddings, as they may be from an older model', async () => {
       await embedRevision(REV_1);
       await embedRevision(REV_2);
-      jest.mocked(embed).mockClear();
+      jest.mocked(embed).mockImplementation(embedByLength('model-b'));
       await Revision.update(REV_2, { unpublishedAt: new Date() });
 
       await indexOnUnpublish(DS, REV_2);
-      await new Promise((resolve) => setTimeout(resolve, 100));
 
-      expect(embed).not.toHaveBeenCalled();
+      await waitFor(async () => (await rows(REV_1)).every((r) => r.model === 'model-b'));
       expect(await rows(REV_1)).toHaveLength(2);
     });
 

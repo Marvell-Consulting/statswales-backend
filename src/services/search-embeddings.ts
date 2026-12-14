@@ -12,9 +12,14 @@ import { embed, modelServiceConfigured } from './model-service';
 // Dataset text is longer than a search, so embedding a revision's languages is given longer than a search's limit.
 const REVISION_TIMEOUT_MS = 20_000;
 
-// The title and summary joined as the search trial and prototype embedded them.
-export const documentText = (title?: string | null, summary?: string | null): string =>
-  `${title ?? ''}. ${summary ?? ''}`.trim().replace(/^\.$/, '');
+// The title and summary joined as the search trial and prototype embedded them: "title. summary", or "title." when
+// there is no summary.
+export const documentText = (title?: string | null, summary?: string | null): string => {
+  const t = title?.trim() ?? '';
+  const s = summary?.trim() ?? '';
+  if (!t) return s;
+  return `${t}. ${s}`.trim();
+};
 
 const sha256 = (text: string): string => crypto.createHash('sha256').update(text).digest('hex');
 
@@ -68,8 +73,9 @@ export const indexOnApproval = async (revisionId: string): Promise<void> => {
   }
 };
 
-// The revision the site shows for a dataset: the latest approved, published and not unpublished, as in the
-// published-revision query searches use (getBaseSearchQuery in repositories/published-dataset.ts).
+// The dataset's latest approved, published and not unpublished revision, which the site shows. This checks only the
+// revision, not the dataset: a search also leaves out datasets that are archived with a redirect, and applies that when
+// it runs, so the embeddings stay ready if that changes.
 const shownRevision = async (datasetId: string): Promise<string | undefined> => {
   const found = (await dbManager.getPublisherDataSource().query(
     `SELECT id FROM revision
@@ -80,17 +86,10 @@ const shownRevision = async (datasetId: string): Promise<string | undefined> => 
   return found[0]?.id;
 };
 
-const hasEmbeddings = async (revisionId: string): Promise<boolean> => {
-  const found = (await dbManager
-    .getPublisherDataSource()
-    .query('SELECT 1 FROM search_embedding WHERE revision_id = $1 LIMIT 1', [revisionId])) as unknown[];
-  return found.length > 0;
-};
-
 // After a revision is unpublished, remove its embeddings, whether or not search by meaning is on, as it may have been
-// before. The site falls back to the dataset's previous published revision. If that has no embeddings and search by
-// meaning is on, embed it in the background, so unpublishing doesn't wait for the model service. Until then it is
-// found by keywords only.
+// before. The site falls back to the dataset's previous published revision. If search by meaning is on, embed that
+// again in the background, so unpublishing doesn't wait for the model service. It is embedded again even if it has
+// embeddings, as they may be from an older model; unpublishing is rare, and this is 1 call to the model service.
 export const indexOnUnpublish = async (datasetId: string, unpublishedRevisionId: string): Promise<void> => {
   try {
     await deleteRevisionEmbeddings(unpublishedRevisionId);
@@ -102,7 +101,7 @@ export const indexOnUnpublish = async (datasetId: string, unpublishedRevisionId:
   let fallback: string | undefined;
   try {
     fallback = await shownRevision(datasetId);
-    if (!fallback || (await hasEmbeddings(fallback))) return;
+    if (!fallback) return;
   } catch (err) {
     logger.error(err, `search embeddings: could not find the revision dataset ${datasetId} falls back to`);
     return;

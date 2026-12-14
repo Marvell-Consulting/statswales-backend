@@ -74,6 +74,17 @@ describe('the model service client', () => {
       await expect(embed('query', texts)).rejects.toThrow('the model service gave an answer that is not embeddings');
     });
 
+    it('fails with the same message when the answer is not JSON', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new SyntaxError('Unexpected token <');
+        }
+      } as unknown as Response);
+      await expect(embed('query', ['a'])).rejects.toThrow('the model service gave an answer that is not embeddings');
+    });
+
     it('gives up after the time limit', async () => {
       fetchMock.mockImplementation(
         (_url: string, init: RequestInit) =>
