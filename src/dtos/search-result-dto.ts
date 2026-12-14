@@ -12,9 +12,9 @@ export interface SearchResultDTO {
   archived_at?: string;
 }
 
-// Smart search's results. When nothing matched the search and spelling correction found misspelt words, the
-// results are for the corrected search: searched is what was searched for, and corrected gives each corrected word
-// (lower case, without accents) and what it was corrected to.
+// Smart search's results. When nothing matched the search, spelling correction found misspelt words and the
+// corrected search found something, the results are for the corrected search: searched is what was searched for, and
+// corrected gives each corrected word (lower case, without accents) and what it was corrected to.
 export interface SmartSearchResultsDTO {
   data: SearchResultDTO[];
   count: number;

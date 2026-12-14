@@ -378,13 +378,15 @@ describe('Consumer V2 — GET /v2/search', () => {
       expect(await search('ottre', 'en')).toEqual({ data: [], count: 0 });
     });
 
-    it('says what it searched for when the corrected search also finds nothing', async () => {
-      expect(await search('fudns', 'en')).toEqual({
-        data: [],
-        count: 0,
-        searched: 'funds',
-        corrected: { fudns: 'funds' }
-      });
+    it('returns the search as typed when the corrected search also finds nothing', async () => {
+      const spy = jest.spyOn(PublishedDatasetRepository, 'searchFTS');
+      try {
+        expect(await search('fudns', 'en')).toEqual({ data: [], count: 0 });
+        // "funds" was searched for, so the correction was found and found nothing
+        expect(spy.mock.calls.map((call) => call[1])).toEqual(['fudns', 'funds']);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('finds nothing, without an error, for a search with no words in it', async () => {
