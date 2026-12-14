@@ -404,9 +404,7 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
     page?: number,
     limit?: number
   ): Promise<ResultsetWithCount<SearchResultDTO>> {
-    const textSearchConfig = locale.includes('en') && !forceSimple ? 'english' : 'simple';
-    const tsquery = `websearch_to_tsquery('${textSearchConfig}', :keywords)`;
-    return searchByTsquery(locale, textSearchConfig, tsquery, { keywords }, page, limit);
+    return searchByTsquery(locale, ftsQuery(locale, keywords, forceSimple), page, limit);
   },
 
   // Full-text search of the simple text with a search query the caller has already built, in Postgres's text form
@@ -416,16 +414,56 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
     page?: number,
     limit?: number
   ): Promise<ResultsetWithCount<SearchResultDTO>> {
-    // highlighted with accents taken off, as the search query's words have them taken off
-    return searchByTsquery(
-      locale,
-      'simple',
-      'CAST(:tsquery AS tsquery)',
-      { tsquery },
-      page,
-      limit,
-      'search_simple_unaccent'
-    );
+    return searchByTsquery(locale, simpleTsqueryQuery(tsquery), page, limit);
+  },
+
+  // The ids of every dataset searchFTS finds, in its order, for merging with other rankings before choosing a page
+  async rankFTS(locale: Locale, keywords: string): Promise<string[]> {
+    return rankByTsquery(locale, ftsQuery(locale, keywords));
+  },
+
+  // The ids of every dataset searchSimpleTsquery finds, in its order
+  async rankSimpleTsquery(locale: Locale, tsquery: string): Promise<string[]> {
+    return rankByTsquery(locale, simpleTsqueryQuery(tsquery));
+  },
+
+  // searchFTS's results for the given datasets, in the order given, whether or not they have the search's words.
+  // Datasets the site doesn't show are left out.
+  async searchResultsFTS(locale: Locale, keywords: string, ids: string[]): Promise<SearchResultDTO[]> {
+    return searchResultsByIds(locale, ftsQuery(locale, keywords), ids);
+  },
+
+  // searchSimpleTsquery's results for the given datasets, as searchResultsFTS
+  async searchResultsSimpleTsquery(locale: Locale, tsquery: string, ids: string[]): Promise<SearchResultDTO[]> {
+    return searchResultsByIds(locale, simpleTsqueryQuery(tsquery), ids);
+  },
+
+  // The embeddings from the given model of the revision each dataset the site shows, in the given language
+  async searchEmbeddings(
+    locale: Locale,
+    model: string
+  ): Promise<{ dataset_id: string; revision_id: string; vector: number[] }[]> {
+    const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
+    return getBaseSearchQuery(lang)
+      .innerJoin(
+        'search_embedding',
+        'se',
+        'se.revision_id = pr.revision_id AND se.language = :lang AND se.model = :model',
+        { model }
+      )
+      .select(['d.id AS dataset_id', 'pr.revision_id AS revision_id', 'se.vector AS vector'])
+      .getRawMany();
+  },
+
+  // Which of the given revisions are still the ones the site shows
+  async shownRevisionsAmong(locale: Locale, revisionIds: string[]): Promise<string[]> {
+    if (revisionIds.length === 0) return [];
+    const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
+    const rows = (await getBaseSearchQuery(lang)
+      .andWhere('pr.revision_id IN (:...revisionIds)', { revisionIds })
+      .select('pr.revision_id', 'revision_id')
+      .getRawMany()) as { revision_id: string }[];
+    return rows.map((r) => r.revision_id);
   },
 
   /**
@@ -586,27 +624,46 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
 // Full-text search of the published revisions in the locale's language, ranked by match. tsquery is the SQL for the
 // search query and params its parameters. The english config searches the stemmed text, simple the unstemmed text.
 // Matches are highlighted with headlineConfig, which defaults to the search's own config.
-const searchByTsquery = async (
-  locale: Locale,
-  textSearchConfig: 'english' | 'simple',
-  tsquery: string,
-  params: Record<string, string>,
-  page?: number,
-  limit?: number,
-  headlineConfig: string = textSearchConfig
-): Promise<ResultsetWithCount<SearchResultDTO>> => {
+// A full-text search: the text search configuration, the search query in SQL with its parameters, and the
+// configuration that highlights the matched words
+interface KeywordQuery {
+  textSearchConfig: 'english' | 'simple';
+  tsquery: string;
+  params: Record<string, string>;
+  headlineConfig: string;
+}
+
+const ftsQuery = (locale: Locale, keywords: string, forceSimple = false): KeywordQuery => {
+  const textSearchConfig = locale.includes('en') && !forceSimple ? 'english' : 'simple';
+  return {
+    textSearchConfig,
+    tsquery: `websearch_to_tsquery('${textSearchConfig}', :keywords)`,
+    params: { keywords },
+    headlineConfig: textSearchConfig
+  };
+};
+
+// highlighted with accents taken off, as the search query's words have them taken off
+const simpleTsqueryQuery = (tsquery: string): KeywordQuery => ({
+  textSearchConfig: 'simple',
+  tsquery: 'CAST(:tsquery AS tsquery)',
+  params: { tsquery },
+  headlineConfig: 'search_simple_unaccent'
+});
+
+const searchColumn = (q: KeywordQuery): string => (q.textSearchConfig === 'english' ? 'pr.fts' : 'pr.fts_simple');
+
+// The datasets the site shows that have the search's words
+const keywordMatches = (locale: Locale, q: KeywordQuery): SelectQueryBuilder<Dataset> => {
   const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
-  const offset = page && limit ? (page - 1) * limit : undefined;
-  const column = textSearchConfig === 'english' ? 'pr.fts' : 'pr.fts_simple';
-  const baseQuery = getBaseSearchQuery(lang);
-  baseQuery.andWhere(`${column} @@ ${tsquery}`);
+  return getBaseSearchQuery(lang)
+    .andWhere(`${searchColumn(q)} @@ ${q.tsquery}`)
+    .setParameters(q.params);
+};
 
-  baseQuery.setParameters(params);
-  const countRow = await baseQuery.clone().select('COUNT(DISTINCT d.id)', 'count').getRawOne();
-  const count = parseInt((countRow?.count as string) ?? '0', 10);
-
-  const resultQuery = baseQuery
-    .clone()
+// Selects a search result's columns, with its rank and the search's words highlighted
+const selectSearchResult = (qb: SelectQueryBuilder<Dataset>, q: KeywordQuery): SelectQueryBuilder<Dataset> =>
+  qb
     .select([
       'd.id AS id',
       'pr.title AS title',
@@ -615,26 +672,38 @@ const searchByTsquery = async (
       'pr.publish_at AS last_updated_at',
       'd.archived_at AS archived_at'
     ])
-    .orderBy('rank', 'DESC')
-    .addOrderBy('d.first_published_at', 'DESC');
-
-  resultQuery.addSelect(`ts_rank(${column}, ${tsquery}) AS rank`);
-  resultQuery.addSelect(
-    `ts_headline(
-      '${headlineConfig}',
+    .addSelect(`ts_rank(${searchColumn(q)}, ${q.tsquery}) AS rank`)
+    .addSelect(
+      `ts_headline(
+      '${q.headlineConfig}',
       COALESCE(pr.title, ''),
-      ${tsquery},
+      ${q.tsquery},
       'StartSel=<mark>, StopSel=</mark>, HighlightAll=TRUE'
     ) AS match_title`
-  );
-  resultQuery.addSelect(
-    `ts_headline(
-      '${headlineConfig}',
+    )
+    .addSelect(
+      `ts_headline(
+      '${q.headlineConfig}',
       COALESCE(pr.summary, ''),
-      ${tsquery},
+      ${q.tsquery},
       'StartSel=<mark>, StopSel=</mark>, MaxFragments=3, MaxWords=30, MinWords=15'
     ) AS match_summary`
-  );
+    );
+
+const searchByTsquery = async (
+  locale: Locale,
+  q: KeywordQuery,
+  page?: number,
+  limit?: number
+): Promise<ResultsetWithCount<SearchResultDTO>> => {
+  const offset = page && limit ? (page - 1) * limit : undefined;
+  const baseQuery = keywordMatches(locale, q);
+  const countRow = await baseQuery.clone().select('COUNT(DISTINCT d.id)', 'count').getRawOne();
+  const count = parseInt((countRow?.count as string) ?? '0', 10);
+
+  const resultQuery = selectSearchResult(baseQuery.clone(), q)
+    .orderBy('rank', 'DESC')
+    .addOrderBy('d.first_published_at', 'DESC');
 
   if (offset !== undefined && limit !== undefined) {
     resultQuery.offset(offset).limit(limit);
@@ -644,6 +713,25 @@ const searchByTsquery = async (
   const data = (await resultQuery.getRawMany()) as SearchResultDTO[];
 
   return { data, count };
+};
+
+const rankByTsquery = async (locale: Locale, q: KeywordQuery): Promise<string[]> => {
+  const rows = (await keywordMatches(locale, q)
+    .select('d.id', 'id')
+    .addSelect(`ts_rank(${searchColumn(q)}, ${q.tsquery})`, 'rank')
+    .orderBy('rank', 'DESC')
+    .addOrderBy('d.first_published_at', 'DESC')
+    .getRawMany()) as { id: string }[];
+  return rows.map((r) => r.id);
+};
+
+const searchResultsByIds = async (locale: Locale, q: KeywordQuery, ids: string[]): Promise<SearchResultDTO[]> => {
+  if (ids.length === 0) return [];
+  const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
+  const query = getBaseSearchQuery(lang).andWhere('d.id IN (:...ids)', { ids }).setParameters(q.params);
+  const rows = (await selectSearchResult(query, q).getRawMany()) as SearchResultDTO[];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
 };
 
 const getBaseSearchQuery = (lang: Locale): SelectQueryBuilder<Dataset> => {
