@@ -15,8 +15,8 @@ export interface SearchResultDTO {
 // Smart search's results. When nothing matched the search, spelling correction found misspelt words and the
 // corrected search found something, the results are for the corrected search: searched is what was searched for, and
 // corrected gives each corrected word (lower case, without accents) and what it was corrected to. When search by
-// meaning was used, confidence is match if any result has the search's words, or related if the results were only
-// found by meaning.
+// meaning found something, confidence is match if any of the search's results, on any page, has its words, or related
+// if all were found by meaning alone.
 export interface SmartSearchResultsDTO {
   data: SearchResultDTO[];
   count: number;

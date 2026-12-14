@@ -122,8 +122,9 @@ const searchWithMeaning = async (
     }
   }
 
+  // if search by meaning failed or found nothing, the results are the keyword results alone
   const meaningIds = await byMeaning;
-  if (!meaningIds) return { ...(await search.page(page, limit)), ...spellingFields(correction) };
+  if (!meaningIds?.length) return { ...(await search.page(page, limit)), ...spellingFields(correction) };
 
   const merged = reciprocalRankFusion([ranked, meaningIds]);
   const start = page && limit ? (page - 1) * limit : 0;

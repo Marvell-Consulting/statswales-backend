@@ -34,8 +34,16 @@ const cache = new Map<string, CacheEntry>();
 
 const loadEmbeddings = async (lang: Locale, model: string): Promise<Embeddings> => {
   const rows = await PublishedDatasetRepository.searchEmbeddings(lang, model);
-  const dims = rows[0]?.vector.length ?? 0;
+  // every embedding from one model has the same length, so leave out any that don't have the usual one
+  const lengths = new Map<number, number>();
+  for (const r of rows) lengths.set(r.vector.length, (lengths.get(r.vector.length) ?? 0) + 1);
+  const [dims] = [...lengths].reduce((most, next) => (next[1] > most[1] ? next : most), [0, 0]);
   const usable = rows.filter((r) => r.vector.length === dims);
+  if (usable.length < rows.length) {
+    logger.warn(
+      `search by meaning: left out ${rows.length - usable.length} embeddings that don't have ${dims} numbers`
+    );
+  }
   const vectors = new Float32Array(usable.length * dims);
   usable.forEach((r, i) => vectors.set(r.vector, i * dims));
   return {
@@ -72,8 +80,11 @@ const embeddingsFor = async (lang: Locale, model: string): Promise<Embeddings> =
       .finally(() => {
         loading.loading = undefined;
       });
-    // a search waiting on the load gets the error; this stops a load no search waits on going unhandled
-    loading.loading.catch((err) => logger.error(err, 'search by meaning: could not load the embeddings'));
+    // A search waiting on the first load gets its error and logs it. A load again isn't waited on, as searches use
+    // the embeddings already loaded, so its error is logged here.
+    loading.loading.catch((err) => {
+      if (loading.embeddings) logger.error(err, 'search by meaning: could not load the embeddings again');
+    });
   }
 
   return entry.embeddings ?? (entry.loading as Promise<Embeddings>);

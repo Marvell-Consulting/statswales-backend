@@ -621,11 +621,9 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
   }
 });
 
-// Full-text search of the published revisions in the locale's language, ranked by match. tsquery is the SQL for the
-// search query and params its parameters. The english config searches the stemmed text, simple the unstemmed text.
-// Matches are highlighted with headlineConfig, which defaults to the search's own config.
-// A full-text search: the text search configuration, the search query in SQL with its parameters, and the
-// configuration that highlights the matched words
+// A full-text search of the published revisions in the locale's language: the text search configuration, the search
+// query in SQL with its parameters, and the configuration that highlights the matched words. The english config
+// searches the stemmed text, simple the unstemmed text.
 interface KeywordQuery {
   textSearchConfig: 'english' | 'simple';
   tsquery: string;

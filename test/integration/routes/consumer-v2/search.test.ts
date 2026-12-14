@@ -541,6 +541,29 @@ describe('Consumer V2 — GET /v2/search', () => {
 
       expect(body.data).toEqual([]);
       expect(body.count).toBe(0);
+      expect(body.confidence).toBeUndefined();
+    });
+
+    it('returns the keyword results alone, without confidence, when search by meaning finds nothing', async () => {
+      searchVector(HEALTH, 'model-b');
+
+      const body = await search({ keywords: 'bus' });
+
+      expect(idsOf(body)).toEqual([DS_BUSES]);
+      expect(body.confidence).toBeUndefined();
+    });
+
+    it('leaves out an embedding of the wrong length rather than the rest', async () => {
+      const ds = dbManager.getPublisherDataSource();
+      const update = `UPDATE search_embedding SET vector = $2 WHERE revision_id = $1 AND language = 'en-GB'`;
+      await ds.query(update, [REV_DENTAL, [1, 0]]);
+      try {
+        const body = await search({ keywords: 'teeth' });
+
+        expect(idsOf(body)).toEqual([DS_WELSH_ONLY, DS_BUSES]);
+      } finally {
+        await ds.query(update, [REV_DENTAL, [1, 0, 0]]);
+      }
     });
 
     it('does not find a dataset the site stopped showing after the embeddings were loaded', async () => {
