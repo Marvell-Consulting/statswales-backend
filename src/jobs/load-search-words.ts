@@ -3,32 +3,17 @@ import 'reflect-metadata';
 
 import { logger } from '../utils/logger';
 import { dbManager } from '../db/database-manager';
-import { LoadResult, loadEnglishWords, loadWelshWordForms } from '../services/search-words';
+import { loadWordLists } from '../services/search-word-lists';
 
-// Loads one word list and logs the outcome. Returns false if it failed.
-const load = async (name: string, loader: () => Promise<LoadResult>): Promise<boolean> => {
-  try {
-    const result = await loader();
-    logger.info(`load-search-words: ${name} ${result.loaded ? 'loaded' : 'already loaded'} (${result.rows})`);
-    return true;
-  } catch (err) {
-    logger.error(err, `load-search-words: loading the ${name} failed`);
-    return false;
-  }
-};
-
-// Standalone entry point that loads the word lists smart search uses (SW-1374). It skips any file it has already
-// loaded, so it is safe to run on every deploy. Run the migrations first: it needs the search tables.
+// Standalone entry point that loads the word lists smart search uses (SW-1374). The server also loads them as it
+// starts when a feature that uses them is on, so this is for loading them without a restart. It skips any file it
+// has already loaded, so it is safe to run at any time. Run the migrations first: it needs the search tables.
 export async function loadSearchWords(): Promise<void> {
   try {
     await dbManager.initDataSources();
     logger.info('load-search-words: starting');
 
-    // the lists do not depend on each other, so a failure loading one does not stop the other loading
-    const welsh = await load('Welsh word forms', () => loadWelshWordForms());
-    const english = await load('English words', () => loadEnglishWords());
-
-    if (welsh && english) {
+    if (await loadWordLists()) {
       logger.info('load-search-words: complete');
     } else {
       process.exitCode = 1;

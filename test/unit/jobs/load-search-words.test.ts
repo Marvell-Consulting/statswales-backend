@@ -46,6 +46,16 @@ describe('loadSearchWords', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it('exits with an error when the database could not be reached', async () => {
+    const unreachable = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    jest.mocked(loadWelshWordForms).mockRejectedValue(unreachable);
+    jest.mocked(loadEnglishWords).mockResolvedValue({ loaded: true, rows: 20 });
+
+    await loadSearchWords();
+
+    expect(process.exitCode).toBe(1);
+  });
+
   it('exits with an error when loading the English words fails', async () => {
     jest.mocked(loadWelshWordForms).mockResolvedValue({ loaded: true, rows: 10 });
     jest.mocked(loadEnglishWords).mockRejectedValue(new Error('English load failed'));
