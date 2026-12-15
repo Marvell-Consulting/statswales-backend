@@ -1,13 +1,14 @@
 import { consumerDataSource } from '../db/consumer-source';
 import { MatchedWord, SearchResultDTO } from '../dtos/search-result-dto';
 import { Locale } from '../enums/locale';
+import { logger } from '../utils/logger';
 
 // What smart search says about how each result was found, when match details are on: whether it matches the search's
 // words, and which of its words are highlighted, each with the search word it is a form of.
 
 const MARKED = /<mark>(.*?)<\/mark>/g;
-// A word: a run of letters and the accents on them
-const WORD = /[\p{L}\p{M}]+/gu;
+// A word: a run of letters, the accents on them and numbers, as a year can be searched for
+const WORD = /[\p{L}\p{M}\p{N}]+/gu;
 
 // Lower case, without accents, as the Welsh word forms are stored
 const plain = (text: string): string => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
@@ -56,7 +57,12 @@ export const addMatchedWords = async (
   if (highlighted.length === 0) return results.map((result) => ({ ...result, matched_words: [] }));
 
   const searchWords = [...new Set(wordsIn(keywords))];
-  const keys = await formKeys(locale, [...new Set([...highlighted, ...searchWords])]);
+  // match details are an extra, so if the word forms can't be looked up, each word is given as its own search word
+  // rather than failing the search
+  const keys = await formKeys(locale, [...new Set([...highlighted, ...searchWords])]).catch((err) => {
+    logger.error(err, 'smart search: could not look up the forms of the highlighted words');
+    return new Map<string, Set<string>>();
+  });
   const searchedFor = (word: string): string =>
     searchWords.find((s) => plain(s) === plain(word)) ??
     searchWords.find((s) => sharesKey(keys.get(s), keys.get(word))) ??
