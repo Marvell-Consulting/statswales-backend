@@ -15,14 +15,17 @@ export const startWorkerEmbedder = ({ workerUrl, workerData, onExit }) =>
     let closing = false;
     let stopped;
 
-    const stop = (err) => {
+    // Fails the embeddings in hand and any later ones with err. Before the model is ready, it fails the start
+    // instead. onExit is called only for a stop the service didn't ask for.
+    const settle = (err) => {
       if (stopped) return;
-      stopped = new Error(`the model worker stopped: ${err?.message ?? err}`);
+      stopped = err;
       for (const { reject: fail } of pending.values()) fail(stopped);
       pending.clear();
-      if (!ready) reject(err instanceof Error ? err : stopped);
+      if (!ready) reject(stopped);
       else if (!closing) onExit(stopped);
     };
+    const stop = (err) => settle(new Error(`the model worker stopped: ${err?.message ?? err}`));
 
     worker.on('error', stop);
     worker.on('exit', (code) => stop(new Error(`exit code ${code}`)));
@@ -49,6 +52,7 @@ export const startWorkerEmbedder = ({ workerUrl, workerData, onExit }) =>
 
     const close = async () => {
       closing = true;
+      settle(new Error('the model worker was closed'));
       await worker.terminate();
     };
   });

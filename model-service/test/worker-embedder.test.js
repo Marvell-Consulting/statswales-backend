@@ -21,7 +21,7 @@ describe('the model in a worker thread', () => {
     embedder = await startWorkerEmbedder({ workerUrl, workerData: { ms: 1500 }, onExit: (err) => stopped.push(err) });
   });
 
-  after(() => embedder.close());
+  after(() => embedder?.close());
 
   test('gives the model name and embeds each text, in order', async () => {
     assert.equal(embedder.model, 'blocking-model');
@@ -72,6 +72,32 @@ describe('the model in a worker thread', () => {
     } finally {
       await quick.close();
     }
+  });
+
+  test('passes on a vector it cannot send back as an error, and carries on', async () => {
+    const quick = await startWorkerEmbedder({ workerUrl, workerData: { ms: 0 }, onExit: () => undefined });
+    try {
+      await assert.rejects(quick.embed(['plain']));
+      assert.equal((await quick.embed(['abc']))[0][0], 3);
+    } finally {
+      await quick.close();
+    }
+  });
+
+  test('says the model worker stopped if it stops while the model loads', async () => {
+    await assert.rejects(
+      startWorkerEmbedder({ workerUrl, workerData: { exitOnLoad: true }, onExit: () => undefined }),
+      /the model worker stopped: exit code 5/
+    );
+  });
+
+  test('fails the embeddings in hand and later ones, saying it was closed, once it is closed', async () => {
+    const quick = await startWorkerEmbedder({ workerUrl, workerData: { ms: 300 }, onExit: () => undefined });
+    const inHand = quick.embed(['abc']);
+    const closed = quick.close();
+    await assert.rejects(quick.embed(['abc']), /the model worker was closed/);
+    await assert.rejects(inHand, /the model worker was closed/);
+    await closed;
   });
 
   test('fails to start if the model does not load', async () => {
