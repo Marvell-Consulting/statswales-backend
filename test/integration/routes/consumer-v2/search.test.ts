@@ -337,6 +337,14 @@ describe('Consumer V2 — GET /v2/search', () => {
       expect(body.data[0].match_title).toContain('<mark>appointments</mark>');
     });
 
+    it('does not correct a search in double quotes, straight or curly', async () => {
+      for (const keywords of ['"appointmnets"', '“appointmnets”']) {
+        const body = await search(keywords, 'en');
+
+        expect(body).toEqual({ data: [], count: 0 });
+      }
+    });
+
     it('corrects a Welsh word on the Welsh site', async () => {
       const body = await search('deintydol', 'cy');
 
@@ -519,6 +527,21 @@ describe('Consumer V2 — GET /v2/search', () => {
       expect(body.count).toBe(3);
       expect(body.confidence).toBe('match');
       expect(body.data[0].match_title).toContain('<mark>');
+    });
+
+    it('searches exactly, without search by meaning, when the search has double quotes', async () => {
+      const body = await search({ keywords: '"bus"' });
+
+      expect(idsOf(body)).toEqual([DS_BUSES]);
+      expect(body.count).toBe(1);
+      expect(body.confidence).toBeUndefined();
+      expect(embed).not.toHaveBeenCalled();
+    });
+
+    it('treats curly double quotes as straight ones, keeping the phrase', async () => {
+      expect(idsOf(await search({ keywords: '“dental appointments”' }))).toEqual([DS_DENTAL]);
+      expect(await search({ keywords: '“appointments dental”' })).toEqual({ data: [], count: 0 });
+      expect(embed).not.toHaveBeenCalled();
     });
 
     it('pages the merged results', async () => {
