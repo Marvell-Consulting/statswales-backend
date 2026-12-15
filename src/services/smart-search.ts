@@ -8,6 +8,7 @@ import { logger } from '../utils/logger';
 import { modelServiceConfigured } from './model-service';
 import { addMatchedWords } from './search-match-details';
 import { searchByMeaning } from './search-meaning';
+import { addSimilarWords } from './search-word-vectors';
 import { Correction, correctSpelling } from './spelling';
 import { welshWordFormsQuery } from './welsh-word-forms';
 
@@ -133,7 +134,7 @@ const withMatchDetails = async (
 };
 
 // Search by meaning is an extra, so if it fails, it is logged and the search returns the keyword results alone
-const findByMeaning = (locale: Locale, text: string): Promise<string[] | undefined> =>
+const findByMeaning = (locale: Locale, text: string): Promise<{ model: string; ids: string[] } | undefined> =>
   searchByMeaning(locale, text).catch((err) => {
     logger.error(err, 'smart search: search by meaning failed, returning the keyword results alone');
     return undefined;
@@ -184,7 +185,8 @@ const searchRanked = async (
   }
 
   const searched = correction?.searched ?? keywords;
-  const meaningIds = await byMeaning;
+  const meaning = await byMeaning;
+  const meaningIds = meaning?.ids;
 
   // if search by meaning is off, failed or found nothing, and filter values are off, the results are the keyword
   // results alone, as fts gives them
@@ -204,7 +206,9 @@ const searchRanked = async (
     ...spellingFields(correction),
     ...(meaningIds?.length ? { confidence: matching.length > 0 ? 'match' : 'related' } : {})
   };
-  return withMatchDetails(locale, searched, results, matches, related.length);
+  const detailed = await withMatchDetails(locale, searched, results, matches, related.length);
+  if (!meaning || !config.search.matchDetails) return detailed;
+  return { ...detailed, data: await addSimilarWords(locale, meaning.model, searched, detailed.data) };
 };
 
 // Smart search adds features to full-text search, each behind its own flag in config.search. With every

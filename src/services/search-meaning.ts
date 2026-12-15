@@ -91,15 +91,15 @@ const embeddingsFor = async (lang: Locale, model: string): Promise<Embeddings> =
 };
 
 // The ids of the datasets whose title and summary are closest in meaning to the search, best first, at most
-// MEANING_RESULTS. Throws if the model service fails.
-export const searchByMeaning = async (locale: Locale, text: string): Promise<string[]> => {
+// MEANING_RESULTS, and the model that compared them. Throws if the model service fails.
+export const searchByMeaning = async (locale: Locale, text: string): Promise<{ model: string; ids: string[] }> => {
   const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
   const {
     model,
     vectors: [query]
   } = await embed('query', [text]);
   const { datasetIds, revisionIds, dims, vectors } = await embeddingsFor(lang, model);
-  if (datasetIds.length === 0) return [];
+  if (datasetIds.length === 0) return { model, ids: [] };
   if (query.length !== dims) {
     throw new Error(`search by meaning: the search has ${query.length} dimensions, but the datasets have ${dims}`);
   }
@@ -121,7 +121,7 @@ export const searchByMeaning = async (locale: Locale, text: string): Promise<str
       best.map((i) => revisionIds[i])
     )
   );
-  return best.filter((i) => shown.has(revisionIds[i])).map((i) => datasetIds[i]);
+  return { model, ids: best.filter((i) => shown.has(revisionIds[i])).map((i) => datasetIds[i]) };
 };
 
 // Empties the cache, so the next search loads the embeddings again

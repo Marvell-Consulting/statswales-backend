@@ -18,6 +18,15 @@ export interface SearchResultDTO {
   // smart search with match details and filter values on, unless the search is in quotes: up to 2 of the result's
   // filter values that have all the search's words, the best first
   filter_matches?: FilterMatch[];
+  // smart search with match details and search by meaning on: for a result found by meaning alone, up to 2 words of
+  // its title and summary closest in meaning to a search word, best first
+  similar_words?: SimilarWord[];
+}
+
+// A word as it is in a result's text, and the search word, lower case and without accents, it is close in meaning to
+export interface SimilarWord {
+  word: string;
+  similar_to: string;
 }
 
 // A filter value: the filter's name, its column in the data, and the value's reference and description
