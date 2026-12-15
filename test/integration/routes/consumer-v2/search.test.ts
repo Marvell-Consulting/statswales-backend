@@ -538,6 +538,13 @@ describe('Consumer V2 — GET /v2/search', () => {
       expect(embed).not.toHaveBeenCalled();
     });
 
+    it('still searches by meaning when the search has a lone double quote', async () => {
+      const body = await search({ keywords: 'teeth 6"' });
+
+      expect(embed).toHaveBeenCalledWith('query', ['teeth 6"']);
+      expect(body.confidence).toBe('related');
+    });
+
     it('treats curly double quotes as straight ones, keeping the phrase', async () => {
       expect(idsOf(await search({ keywords: '“dental appointments”' }))).toEqual([DS_DENTAL]);
       expect(await search({ keywords: '“appointments dental”' })).toEqual({ data: [], count: 0 });

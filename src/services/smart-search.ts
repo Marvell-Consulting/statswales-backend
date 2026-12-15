@@ -140,12 +140,12 @@ const searchWithMeaning = async (
 // Smart search adds features to full-text search, each behind its own flag in config.search. With every
 // flag off it returns what fts returns, so the mode is safe to deploy before any feature is on. The one difference is
 // that curly double quotes keep a phrase, as straight ones do.
-// A search with double quotes asks for the words as typed, so it is a keyword search alone, with no spelling correction
-// and nothing found by meaning.
+// A search with words in double quotes asks for the words as typed, so it is a keyword search alone, with no spelling
+// correction and nothing found by meaning. A lone double quote, such as one for inches, doesn't count.
 export const SmartSearchService = {
   async search(locale: Locale, typed: string, page?: number, limit?: number): Promise<SmartSearchResultsDTO> {
     const keywords = typed.replace(/[“”]/g, '"');
-    if (keywords.includes('"')) return (await keywordSearch(locale, keywords)).page(page, limit);
+    if (/"[^"]*"/.test(keywords)) return (await keywordSearch(locale, keywords)).page(page, limit);
     if (modelServiceConfigured()) return searchWithMeaning(locale, keywords, page, limit);
     return searchByKeywords(locale, keywords, page, limit);
   }
