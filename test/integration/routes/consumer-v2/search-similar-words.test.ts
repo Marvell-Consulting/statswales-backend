@@ -229,6 +229,55 @@ describe('Smart search similar words', () => {
       expect(await storedWords('en-GB', 'model-old')).toEqual([]);
     });
 
+    it('counts only the vectors it stored, not those stored by another process in the meantime', async () => {
+      await backfillWordVectors();
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query("DELETE FROM search_word_vector WHERE word = 'orthodontic'");
+      jest.mocked(embed).mockImplementation(async (kind, texts) => {
+        await ds.query(
+          "INSERT INTO search_word_vector (language, word, model, vector) VALUES ('en-GB', 'orthodontic', 'model-a', '{0,0,1}')"
+        );
+        return { model: 'model-a', vectors: texts.map(vectorOf) };
+      });
+
+      const result = await backfillWordVectors();
+
+      expect(result.embedded).toBe(0);
+      expect(await storedWords('en-GB')).toContain('orthodontic');
+    });
+
+    it('keeps the vectors of words that a revision approved during the backfill uses', async () => {
+      await backfillWordVectors();
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query("DELETE FROM search_word_vector WHERE word = 'orthodontic'");
+      let approved = false;
+      jest.mocked(embed).mockImplementation(async (kind, texts) => {
+        if (!approved) {
+          approved = true;
+          await ds.query(
+            "UPDATE revision_metadata SET summary = summary || ' zygomatic' WHERE revision_id = $1 AND language = 'en-GB'",
+            [REV_SCHEDULED]
+          );
+          await ds.query(
+            "INSERT INTO search_word_vector (language, word, model, vector) VALUES ('en-GB', 'zygomatic', 'model-a', '{0,0,1}')"
+          );
+        }
+        return { model: 'model-a', vectors: texts.map(vectorOf) };
+      });
+
+      try {
+        await backfillWordVectors();
+
+        expect(await storedWords('en-GB')).toContain('zygomatic');
+      } finally {
+        await ds.query(
+          "UPDATE revision_metadata SET summary = replace(summary, ' zygomatic', '') WHERE revision_id = $1 AND language = 'en-GB'",
+          [REV_SCHEDULED]
+        );
+        await ds.query("DELETE FROM search_word_vector WHERE word = 'zygomatic'");
+      }
+    });
+
     it("embeds an approved revision's words that have no vector yet", async () => {
       await dbManager
         .getPublisherDataSource()
@@ -294,6 +343,25 @@ describe('Smart search similar words', () => {
 
       expect(body.data.find((d) => d.id === DS_BUSES)?.similar_words).toEqual([]);
       expect(body.data.find((d) => d.id === DS_TEETH)?.similar_words).toEqual([]);
+    });
+
+    it("gives no similar word whose vector has a different number of dimensions from the search word's", async () => {
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query(
+        "UPDATE search_word_vector SET vector = '{0.96,0.28}' WHERE word = 'dental' AND model = 'model-a'"
+      );
+
+      try {
+        const body = await search('teeth');
+
+        const words = body.data.find((d) => d.id === DS_DENTAL)?.similar_words?.map((w) => w.word);
+        expect(words).toEqual(expect.arrayContaining(['orthodontist']));
+        expect(words).not.toContain('Dental');
+      } finally {
+        await ds.query(
+          "UPDATE search_word_vector SET vector = '{0.96,0.28,0}' WHERE word = 'dental' AND model = 'model-a'"
+        );
+      }
     });
 
     it('keeps only words at or above the threshold', async () => {

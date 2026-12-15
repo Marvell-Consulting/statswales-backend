@@ -143,11 +143,16 @@ const embedMissing = async (
         const result = await embed('document', batch, WORDS_TIMEOUT_MS);
         if (result.model !== model) throw new Error(`the model service changed model to ${result.model}`);
         const values = batch.map((_, j) => `($1, $${j * 2 + 3}, $2, $${j * 2 + 4}::real[])`).join(', ');
-        await ds.query(
-          `INSERT INTO search_word_vector (language, word, model, vector) VALUES ${values} ON CONFLICT DO NOTHING`,
+        // another process, such as an approval during the backfill, may have stored some of these words meanwhile,
+        // so only the rows stored here are counted
+        const [{ stored }] = (await ds.query(
+          `WITH inserted AS (
+             INSERT INTO search_word_vector (language, word, model, vector) VALUES ${values}
+             ON CONFLICT DO NOTHING RETURNING 1)
+           SELECT count(*)::int AS stored FROM inserted`,
           [language, model, ...batch.flatMap((word, j) => [word, Array.from(result.vectors[j])])]
-        );
-        embedded += batch.length;
+        )) as { stored: number }[];
+        embedded += stored;
         failuresInARow = 0;
       } catch (err) {
         failed += batch.length;
@@ -157,6 +162,18 @@ const embedMissing = async (
     }
   }
   return { embedded, failed };
+};
+
+// The words in the text of the revisions the site shows or will show, in each language
+const shownWords = async (): Promise<Vocabulary> => {
+  const rows = (await dbManager
+    .getPublisherDataSource()
+    .query(`SELECT language, title, summary FROM revision_metadata WHERE revision_id IN (${REVISIONS_TO_EMBED})`)) as {
+    language: string;
+    title: string | null;
+    summary: string | null;
+  }[];
+  return vocabulary(rows);
 };
 
 export interface WordVectorsBackfillResult {
@@ -180,15 +197,15 @@ export const backfillWordVectors = async ({
 } = {}): Promise<WordVectorsBackfillResult> => {
   const model = await modelName(WORDS_TIMEOUT_MS);
   const ds = dbManager.getPublisherDataSource();
-  const rows = (await ds.query(
-    `SELECT language, title, summary FROM revision_metadata WHERE revision_id IN (${REVISIONS_TO_EMBED})`
-  )) as { language: string; title: string | null; summary: string | null }[];
-  const words = await vocabulary(rows);
-  const all = LANGUAGES.flatMap((language) => [...(words.get(language) ?? [])].map((word) => ({ language, word })));
-  const total = all.length;
+  const words = await shownWords();
+  const total = LANGUAGES.reduce((sum, language) => sum + (words.get(language)?.size ?? 0), 0);
   logger.info(`search word vectors backfill: ${total} words need vectors from ${model}`);
 
   const { embedded, failed } = await embedMissing(model, words, maxFailuresInARow);
+
+  // the words are read again, so the vectors of a revision approved during the run are kept
+  const current = await shownWords();
+  const all = LANGUAGES.flatMap((language) => [...(current.get(language) ?? [])].map((word) => ({ language, word })));
 
   const [{ unused }] = (await ds.query(
     `WITH deleted AS (
@@ -245,7 +262,7 @@ export const wordVectorsOnApproval = async (revisionId: string): Promise<void> =
 
 const dot = (a: number[], b: number[]): number => {
   let sum = 0;
-  for (let i = 0; i < a.length && i < b.length; i++) sum += a[i] * b[i];
+  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
   return sum;
 };
 
@@ -300,7 +317,10 @@ export const addSimilarWords = async (
     const scored = (candidates.get(result.id) ?? []).flatMap(({ word, text }) => {
       const vector = vectors.get(word);
       if (!vector) return [];
+      // a vector of another length, such as one stored before the model changed size under the same name, can't be
+      // compared
       const best = searchVectors
+        .filter((s) => s.vector.length === vector.length)
         .map((s) => ({ similar_to: s.word, score: dot(vector, s.vector) }))
         .sort((a, b) => b.score - a.score)[0];
       return best && best.score >= config.search.similarWordThreshold ? [{ word: text, ...best }] : [];
