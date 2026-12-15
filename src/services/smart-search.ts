@@ -1,8 +1,8 @@
 import { config } from '../config';
-import { SearchResultDTO, SmartSearchResultsDTO } from '../dtos/search-result-dto';
+import { FilterMatch, SearchResultDTO, SmartSearchResultsDTO } from '../dtos/search-result-dto';
 import { Locale } from '../enums/locale';
 import { ResultsetWithCount } from '../interfaces/resultset-with-count';
-import { PublishedDatasetRepository } from '../repositories/published-dataset';
+import { FilterValueMatch, PublishedDatasetRepository } from '../repositories/published-dataset';
 import { logger } from '../utils/logger';
 
 import { modelServiceConfigured } from './model-service';
@@ -12,11 +12,12 @@ import { Correction, correctSpelling } from './spelling';
 import { welshWordFormsQuery } from './welsh-word-forms';
 
 // Keyword search of the published titles and summaries in the site's language: a page of results, every matching
-// dataset's id in order, or the results for given datasets
+// dataset's id in order, the results for given datasets, or the filter values that have the search's words
 interface KeywordSearch {
   page(page?: number, limit?: number): Promise<ResultsetWithCount<SearchResultDTO>>;
   rank(): Promise<string[]>;
   results(ids: string[]): Promise<SearchResultDTO[]>;
+  filterValues(): Promise<FilterValueMatch[]>;
 }
 
 const keywordSearch = async (locale: Locale, keywords: string): Promise<KeywordSearch> => {
@@ -27,16 +28,44 @@ const keywordSearch = async (locale: Locale, keywords: string): Promise<KeywordS
     return {
       page: (page, limit) => PublishedDatasetRepository.searchSimpleTsquery(locale, tsquery, page, limit),
       rank: () => PublishedDatasetRepository.rankSimpleTsquery(locale, tsquery),
-      results: (ids) => PublishedDatasetRepository.searchResultsSimpleTsquery(locale, tsquery, ids)
+      results: (ids) => PublishedDatasetRepository.searchResultsSimpleTsquery(locale, tsquery, ids),
+      filterValues: () => PublishedDatasetRepository.filterValueMatchesSimpleTsquery(locale, tsquery)
     };
   }
 
   return {
     page: (page, limit) => PublishedDatasetRepository.searchFTS(locale, keywords, false, page, limit),
     rank: () => PublishedDatasetRepository.rankFTS(locale, keywords),
-    results: (ids) => PublishedDatasetRepository.searchResultsFTS(locale, keywords, ids)
+    results: (ids) => PublishedDatasetRepository.searchResultsFTS(locale, keywords, ids),
+    filterValues: () => PublishedDatasetRepository.filterValueMatchesFTS(locale, keywords)
   };
 };
+
+// What a search matched: the datasets with its words, in order, then the other datasets with a filter value that has
+// them, in order of their best value, and up to 2 such values for each dataset either way
+interface Matches {
+  words: string[];
+  filters: string[];
+  filterValues: Map<string, FilterMatch[]>;
+}
+
+const FILTER_MATCHES_PER_DATASET = 2;
+
+const findMatches = async (search: KeywordSearch): Promise<Matches> => {
+  const words = await search.rank();
+  if (!config.search.filterValues) return { words, filters: [], filterValues: new Map() };
+
+  const filterValues = new Map<string, FilterMatch[]>();
+  for (const { id, dimension, column, reference, value } of await search.filterValues()) {
+    const values = filterValues.get(id) ?? [];
+    if (values.length < FILTER_MATCHES_PER_DATASET) values.push({ dimension, column, reference, value });
+    filterValues.set(id, values);
+  }
+  const withWords = new Set(words);
+  return { words, filters: [...filterValues.keys()].filter((id) => !withWords.has(id)), filterValues };
+};
+
+const matched = (m: Matches): number => m.words.length + m.filters.length;
 
 // When nothing matched, the search with any misspelt words corrected, if that finds something. Correction is an extra,
 // so if looking for a correction or the corrected search fails, it is logged and the search as typed is kept.
@@ -70,19 +99,29 @@ const correctedSearch = async <T>(
 const spellingFields = (correction?: Correction): Pick<SmartSearchResultsDTO, 'searched' | 'corrected'> =>
   correction ? { searched: correction.searched, corrected: correction.corrected } : {};
 
-// With match details on, says how each result was found and splits the count. matching holds the ids of the results
-// that match the search's words, or is undefined when they all do. relatedCount is how many of count were found by
-// meaning alone. keywords is the search as it was run, after any spelling correction.
+// With match details on, says how each result was found and splits the count. matches says which results match the
+// search's words or a filter value, or is undefined when they all match its words. relatedCount is how many of count
+// were found by meaning alone. keywords is the search as it was run, after any spelling correction.
 const withMatchDetails = async (
   locale: Locale,
   keywords: string,
   results: SmartSearchResultsDTO,
-  matching?: Set<string>,
+  matches?: Matches,
   relatedCount = 0
 ): Promise<SmartSearchResultsDTO> => {
   if (!config.search.matchDetails) return results;
+  const words = new Set(matches?.words);
+  const filters = new Set(matches?.filters);
+  const foundBy = (id: string): SearchResultDTO['found_by'] => {
+    if (!matches || words.has(id)) return 'words';
+    return filters.has(id) ? 'filter' : 'meaning';
+  };
   const found = results.data.map(
-    (result): SearchResultDTO => ({ ...result, found_by: !matching || matching.has(result.id) ? 'words' : 'meaning' })
+    (result): SearchResultDTO => ({
+      ...result,
+      found_by: foundBy(result.id),
+      ...(config.search.filterValues ? { filter_matches: matches?.filterValues.get(result.id) ?? [] } : {})
+    })
   );
   return {
     ...results,
@@ -120,52 +159,51 @@ const searchByKeywords = async (
   return withMatchDetails(locale, correction.searched, { ...result, ...spellingFields(correction) });
 };
 
-// The keyword results, then the other datasets found by meaning, up to the related limit. Every dataset keyword search
-// finds is ranked, so a page can be chosen from the joined list, and only that page's results are fetched.
-const searchWithMeaning = async (
+// The keyword results, then the datasets with a filter value that has the search's words, then, with search by meaning
+// on, the other datasets found by meaning, up to the related limit. Every match is ranked, so a page can be chosen from
+// the joined list, and only that page's results are fetched.
+const searchRanked = async (
   locale: Locale,
   keywords: string,
+  withMeaning: boolean,
   page?: number,
   limit?: number
 ): Promise<SmartSearchResultsDTO> => {
-  let byMeaning = findByMeaning(locale, keywords);
+  let byMeaning = withMeaning ? findByMeaning(locale, keywords) : undefined;
   let search = await keywordSearch(locale, keywords);
-  let ranked = await search.rank();
+  let matches = await findMatches(search);
   let correction: Correction | undefined;
 
-  if (config.search.spelling && ranked.length === 0) {
-    const corrected = await correctedSearch(
-      locale,
-      keywords,
-      (s) => s.rank(),
-      (r) => r.length > 0
-    );
+  if (config.search.spelling && matched(matches) === 0) {
+    const corrected = await correctedSearch(locale, keywords, findMatches, (m) => matched(m) > 0);
     if (corrected) {
-      ({ correction, search, result: ranked } = corrected);
-      byMeaning = findByMeaning(locale, correction.searched);
+      ({ correction, search, result: matches } = corrected);
+      if (withMeaning) byMeaning = findByMeaning(locale, correction.searched);
     }
   }
 
   const searched = correction?.searched ?? keywords;
-
-  // if search by meaning failed or found nothing, the results are the keyword results alone
   const meaningIds = await byMeaning;
-  if (!meaningIds?.length) {
+
+  // if search by meaning is off, failed or found nothing, and filter values are off, the results are the keyword
+  // results alone, as fts gives them
+  if (!meaningIds?.length && !config.search.filterValues) {
     return withMatchDetails(locale, searched, { ...(await search.page(page, limit)), ...spellingFields(correction) });
   }
 
-  const matching = new Set(ranked);
-  const related = meaningIds.filter((id) => !matching.has(id)).slice(0, config.search.relatedLimit);
-  const joined = [...ranked, ...related];
+  const matching = [...matches.words, ...matches.filters];
+  const matchingIds = new Set(matching);
+  const related = (meaningIds ?? []).filter((id) => !matchingIds.has(id)).slice(0, config.search.relatedLimit);
+  const joined = [...matching, ...related];
   const start = page && limit ? (page - 1) * limit : 0;
   const ids = limit ? joined.slice(start, start + limit) : joined.slice(start);
   const results: SmartSearchResultsDTO = {
     data: await search.results(ids),
     count: joined.length,
     ...spellingFields(correction),
-    confidence: ranked.length > 0 ? 'match' : 'related'
+    ...(meaningIds?.length ? { confidence: matching.length > 0 ? 'match' : 'related' } : {})
   };
-  return withMatchDetails(locale, searched, results, matching, related.length);
+  return withMatchDetails(locale, searched, results, matches, related.length);
 };
 
 // Smart search adds features to full-text search, each behind its own flag in config.search. With every
@@ -180,7 +218,8 @@ export const SmartSearchService = {
     if (/"[^"]*[\p{L}\p{N}][^"]*"/u.test(keywords)) {
       return withMatchDetails(locale, keywords, await (await keywordSearch(locale, keywords)).page(page, limit));
     }
-    if (modelServiceConfigured()) return searchWithMeaning(locale, keywords, page, limit);
+    if (modelServiceConfigured()) return searchRanked(locale, keywords, true, page, limit);
+    if (config.search.filterValues) return searchRanked(locale, keywords, false, page, limit);
     return searchByKeywords(locale, keywords, page, limit);
   }
 };

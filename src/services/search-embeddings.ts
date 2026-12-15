@@ -86,7 +86,7 @@ export const indexOnApproval = async (revisionId: string): Promise<void> => {
 // The dataset's latest approved, published and not unpublished revision, which the site shows. This checks only the
 // revision, not the dataset: a search also leaves out datasets that are archived with a redirect, and applies that when
 // it runs, so the embeddings stay ready if that changes.
-const shownRevision = async (datasetId: string): Promise<string | undefined> => {
+export const shownRevision = async (datasetId: string): Promise<string | undefined> => {
   const found = (await dbManager.getPublisherDataSource().query(
     `SELECT id FROM revision
       WHERE dataset_id = $1 AND publish_at < now() AND approved_at < now() AND unpublished_at IS NULL
@@ -129,7 +129,7 @@ export const indexOnUnpublish = async (datasetId: string, unpublishedRevisionId:
 
 // The revisions that need embeddings: the one each dataset shows, as in shownRevision, and any approved revision the
 // site will show later, once its publish or approval time passes, so its embeddings are ready.
-const REVISIONS_TO_EMBED = `
+export const REVISIONS_TO_EMBED = `
   SELECT id FROM (
     SELECT DISTINCT ON (dataset_id) id FROM revision
      WHERE publish_at < now() AND approved_at < now() AND unpublished_at IS NULL

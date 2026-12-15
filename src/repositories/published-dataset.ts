@@ -438,6 +438,17 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
     return searchResultsByIds(locale, simpleTsqueryQuery(tsquery), ids);
   },
 
+  // The filter values, in the locale's language, of the datasets the site shows that have all the search's words, the
+  // best match first, as searchFTS would match them
+  async filterValueMatchesFTS(locale: Locale, keywords: string): Promise<FilterValueMatch[]> {
+    return filterValueMatches(locale, ftsQuery(locale, keywords));
+  },
+
+  // filterValueMatchesFTS, with a search query the caller has already built, as searchSimpleTsquery
+  async filterValueMatchesSimpleTsquery(locale: Locale, tsquery: string): Promise<FilterValueMatch[]> {
+    return filterValueMatches(locale, simpleTsqueryQuery(tsquery));
+  },
+
   // The embeddings from the given model of the revision each dataset the site shows, in the given language
   async searchEmbeddings(
     locale: Locale,
@@ -730,6 +741,37 @@ const searchResultsByIds = async (locale: Locale, q: KeywordQuery, ids: string[]
   const rows = (await selectSearchResult(query, q).getRawMany()) as SearchResultDTO[];
   const byId = new Map(rows.map((r) => [r.id, r]));
   return ids.flatMap((id) => byId.get(id) ?? []);
+};
+
+// A filter value that has all the search's words, and the dataset it belongs to
+export interface FilterValueMatch {
+  id: string;
+  dimension: string;
+  column: string;
+  reference: string;
+  value: string;
+}
+
+// The copied filter values of the revisions the site shows, searched as their titles and summaries are: the english
+// configuration for English and simple for Welsh
+const filterValueMatches = async (locale: Locale, q: KeywordQuery): Promise<FilterValueMatch[]> => {
+  const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
+  return getBaseSearchQuery(lang)
+    .innerJoin('search_filter_value', 'sfv', 'sfv.revision_id = pr.revision_id AND sfv.language = :lang')
+    .andWhere(`sfv.tsv @@ ${q.tsquery}`)
+    .setParameters(q.params)
+    .select([
+      'd.id AS id',
+      'sfv.dimension_name AS dimension',
+      'sfv.fact_table_column AS column',
+      'sfv.reference AS reference',
+      'sfv.description AS value'
+    ])
+    .addSelect(`ts_rank(sfv.tsv, ${q.tsquery})`, 'rank')
+    .orderBy('rank', 'DESC')
+    .addOrderBy('d.first_published_at', 'DESC')
+    .addOrderBy('sfv.description')
+    .getRawMany();
 };
 
 const getBaseSearchQuery = (lang: Locale): SelectQueryBuilder<Dataset> => {

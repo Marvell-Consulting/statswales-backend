@@ -153,6 +153,13 @@ jest.mock('../../../src/services/search-embeddings', () => ({
   indexOnUnpublish: (...a: unknown[]) => mockIndexOnUnpublish(...a)
 }));
 
+const mockFilterValuesOnApproval = jest.fn();
+const mockFilterValuesOnUnpublish = jest.fn();
+jest.mock('../../../src/services/search-filter-values', () => ({
+  filterValuesOnApproval: (...a: unknown[]) => mockFilterValuesOnApproval(...a),
+  filterValuesOnUnpublish: (...a: unknown[]) => mockFilterValuesOnUnpublish(...a)
+}));
+
 const mockCreateAllCubeFiles = jest.fn();
 jest.mock('../../../src/services/cube-builder', () => ({
   createAllCubeFiles: (...a: unknown[]) => mockCreateAllCubeFiles(...a)
@@ -575,6 +582,18 @@ describe('DatasetService', () => {
       );
     });
 
+    it("copies the approved revision's filter values for search once it is published", async () => {
+      mockRevApprovePublication.mockResolvedValue({ id: 'rev-1' });
+      mockDatasetPublish.mockResolvedValue({ id: 'ds-1', published: true });
+
+      await service.approvePublication('ds-1', 'rev-1', user);
+
+      expect(mockFilterValuesOnApproval).toHaveBeenCalledWith('rev-1');
+      expect(mockFilterValuesOnApproval.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockDatasetPublish.mock.invocationCallOrder[0]
+      );
+    });
+
     it('marks the build failed and throws a generic 500 when the cube build fails, without publishing', async () => {
       mockCreateAllCubeFiles.mockRejectedValueOnce(new Error('duplicate key value violates unique constraint'));
 
@@ -816,6 +835,7 @@ describe('DatasetService', () => {
       await expect(service.approveUnpublish('ds-1', 'task-1', user)).rejects.toThrow('build failed');
 
       expect(mockIndexOnUnpublish).toHaveBeenCalledWith('ds-1', 'pub-1');
+      expect(mockFilterValuesOnUnpublish).toHaveBeenCalledWith('ds-1', 'pub-1');
     });
 
     it('does not build the cube when the transaction fails', async () => {
