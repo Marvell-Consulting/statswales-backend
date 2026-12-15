@@ -20,7 +20,7 @@ It runs as its own container, apart from the backend, because the model needs ab
 
 - `kind` is `query` for searches, which get the model's search instruction before them, or `document` for dataset text, which is embedded as it is.
 - It returns `{ "model": "...", "vectors": [[1,024 numbers], ...], "ms": 41.5 }`, one vector for each text, in the order sent. Each vector has length 1, so the dot product of 2 vectors is their cosine similarity.
-- Each text is embedded on its own, and one request at a time.
+- Each text is embedded on its own, and one request at a time. The model runs in a worker thread, so `/health` answers straight away while a long text is being embedded. If the worker stops, the service stops too, so the platform starts it again.
 - `model` names the model that made the vectors. Store it with each embedding, and only compare embeddings from the same model.
 - A bad request gets a 400, a body over 5 MB a 413, and a failure a 500. If 20 requests are already waiting behind the one being embedded, it answers 503, so try again shortly.
 
