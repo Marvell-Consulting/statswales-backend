@@ -8,7 +8,8 @@ const FLAG_ENV_VARS = {
   spelling: 'SEARCH_SPELLING',
   languageNotice: 'SEARCH_LANGUAGE_NOTICE',
   filterValues: 'SEARCH_FILTER_VALUES',
-  meaning: 'SEARCH_MEANING'
+  meaning: 'SEARCH_MEANING',
+  matchDetails: 'SEARCH_MATCH_DETAILS'
 } as const;
 
 describe('search config', () => {
@@ -64,13 +65,26 @@ describe('search config', () => {
     }
   );
 
+  it('keeps at most 10 datasets found by meaning unless SEARCH_RELATED_LIMIT says otherwise', () => {
+    delete process.env.SEARCH_RELATED_LIMIT;
+    expect(getDefaultConfig().search.relatedLimit).toBe(10);
+
+    process.env.SEARCH_RELATED_LIMIT = '25';
+    expect(getDefaultConfig().search.relatedLimit).toBe(25);
+
+    process.env.SEARCH_RELATED_LIMIT = 'lots';
+    expect(getDefaultConfig().search.relatedLimit).toBe(10);
+  });
+
   it.each([
     ['local development', getLocalConfig],
     ['CI', getCIConfig]
-  ])('turns word forms and spelling on for %s, whatever the environment says', (_name, getConfig) => {
+  ])('turns word forms, spelling and match details on for %s, whatever the environment says', (_name, getConfig) => {
     process.env.SEARCH_WORD_FORMS = 'false';
     process.env.SEARCH_SPELLING = 'false';
+    process.env.SEARCH_MATCH_DETAILS = 'false';
     expect(getConfig().search.wordForms).toBe(true);
     expect(getConfig().search.spelling).toBe(true);
+    expect(getConfig().search.matchDetails).toBe(true);
   });
 });

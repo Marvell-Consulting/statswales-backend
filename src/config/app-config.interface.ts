@@ -126,8 +126,12 @@ export interface AppConfig {
     languageNotice: boolean;
     filterValues: boolean;
     meaning: boolean;
+    // each result says how it was found, and the counts of matches and related datasets are given separately
+    matchDetails: boolean;
     modelServiceUrl: string;
     modelTimeoutMs: number;
+    // the most datasets found by meaning alone that a search returns, after the datasets that match its words
+    relatedLimit: number;
   };
 }
 
