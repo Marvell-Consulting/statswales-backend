@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
 import { loadEmbedder, QUERY_INSTRUCTION } from '../src/embedder.js';
+import { startWorkerEmbedder } from '../src/worker-embedder.js';
 
 const dir = process.env.MODEL_DIR;
 const skip = !dir || !existsSync(dir) ? 'MODEL_DIR is not set to the model files' : false;
@@ -23,5 +24,24 @@ describe('the real model', { skip }, () => {
     const dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
     assert.ok(Math.abs(dot(search, search) - 1) < 1e-4);
     assert.ok(dot(search, related) > dot(search, unrelated));
+  });
+
+  test('gives the same vectors in the worker thread as on the main thread', async () => {
+    const texts = ['Employment rate by local authority.', QUERY_INSTRUCTION + 'people in work'];
+    const direct = await (await loadEmbedder({ dir, threads: 1 })).embed(texts);
+    const worker = await startWorkerEmbedder({
+      workerUrl: new URL('../src/embed-worker.js', import.meta.url),
+      workerData: { dir, threads: 1 },
+      onExit: () => undefined
+    });
+    try {
+      const inWorker = await worker.embed(texts);
+      assert.deepEqual(
+        inWorker.map((v) => Array.from(v)),
+        direct.map((v) => Array.from(v))
+      );
+    } finally {
+      await worker.close();
+    }
   });
 });
