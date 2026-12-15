@@ -8,7 +8,12 @@ const log = (entry) => console.log(JSON.stringify({ time: new Date().toISOString
 
 // Logs why the service can't run, then stops it, so the container's logs say what went wrong.
 const fail = (msg, err) => {
-  log({ level: 'error', msg, err: String(err?.stack ?? err) });
+  log({
+    level: 'error',
+    msg,
+    err: String(err?.stack ?? err),
+    cause: err?.cause && String(err.cause.stack ?? err.cause)
+  });
   process.exit(1);
 };
 

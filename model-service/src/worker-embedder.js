@@ -25,16 +25,23 @@ export const startWorkerEmbedder = ({ workerUrl, workerData, onExit }) =>
       if (!ready) reject(stopped);
       else if (!closing) onExit(stopped);
     };
-    const stop = (err) => settle(new Error(`the model worker stopped: ${err?.message ?? err}`));
+    // Keeps the worker's own error as the cause, so its stack reaches the log.
+    const stop = (err) => settle(new Error(`the model worker stopped: ${err?.message ?? err}`, { cause: err }));
 
     worker.on('error', stop);
+    // A message from the worker that can't be read would leave its embedding, or the start, waiting for ever.
+    worker.on('messageerror', stop);
     worker.on('exit', (code) => stop(new Error(`exit code ${code}`)));
     worker.on('message', (message) => {
       if (message.type === 'ready') {
         ready = true;
         return resolve({ model: message.model, embed, close });
       }
-      if (message.type === 'failed') return stop(new Error(message.error));
+      if (message.type === 'failed') {
+        const err = new Error(message.error);
+        if (message.stack) err.stack = message.stack;
+        return stop(err);
+      }
       const call = pending.get(message.id);
       if (!call) return;
       pending.delete(message.id);
@@ -64,7 +71,7 @@ export const serveEmbedder = async (load) => {
   try {
     embedder = await load();
   } catch (err) {
-    parentPort.postMessage({ type: 'failed', error: err?.message ?? String(err) });
+    parentPort.postMessage({ type: 'failed', error: err?.message ?? String(err), stack: err?.stack });
     return;
   }
   parentPort.postMessage({ type: 'ready', model: embedder.model });

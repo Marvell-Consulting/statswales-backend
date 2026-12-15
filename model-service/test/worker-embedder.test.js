@@ -100,10 +100,10 @@ describe('the model in a worker thread', () => {
     await closed;
   });
 
-  test('fails to start if the model does not load', async () => {
+  test('fails to start if the model does not load, keeping the error from the worker', async () => {
     await assert.rejects(
       startWorkerEmbedder({ workerUrl, workerData: { failToLoad: true }, onExit: () => undefined }),
-      /the test model would not load/
+      (err) => /the test model would not load/.test(err.message) && /blocking-worker\.js/.test(err.cause?.stack)
     );
   });
 
@@ -112,6 +112,7 @@ describe('the model in a worker thread', () => {
     const quick = await startWorkerEmbedder({ workerUrl, workerData: { ms: 0 }, onExit: (err) => exits.push(err) });
     await assert.rejects(quick.embed(['crash']), /the model worker stopped/);
     assert.equal(exits.length, 1);
+    assert.match(String(exits[0].cause), /exit code 3/);
     await assert.rejects(quick.embed(['abc']), /the model worker stopped/);
   });
 
