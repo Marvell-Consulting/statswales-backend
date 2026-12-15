@@ -63,8 +63,8 @@ const LANGUAGES = [
   { filterTable: 'cy-gb', stored: 'cy-GB' }
 ];
 
-// Copies a revision's filter values, replacing any it had. A revision that has been unpublished is left with none.
-// Throws if the values can't be read, leaving the revision's copies as they were.
+// Copies a revision's filter values, replacing any it had, and returns how many it stored. A revision that has been
+// unpublished is left with none. Throws if the values can't be read, leaving the revision's copies as they were.
 export const copyFilterValues = async (revisionId: string): Promise<number> => {
   const ds = dbManager.getPublisherDataSource();
   const revisions = (await ds.query('SELECT dataset_id FROM revision WHERE id = $1', [revisionId])) as {
@@ -98,15 +98,18 @@ export const copyFilterValues = async (revisionId: string): Promise<number> => {
     ])) as unknown[];
     if (live.length === 0 || rows.length === 0) return 0;
 
-    await em.query(
-      `INSERT INTO search_filter_value
+    const [{ stored }] = (await em.query(
+      `WITH inserted AS (
+       INSERT INTO search_filter_value
          (revision_id, language, fact_table_column, dimension_name, reference, description, tsv)
        SELECT $1, v.language, v.fact_table_column, v.dimension_name, v.reference, v.description,
               to_tsvector(CASE WHEN v.language = 'en-GB' THEN 'english' ELSE 'simple' END::regconfig,
                           unaccent(v.description))
          FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
            AS v(language, fact_table_column, dimension_name, reference, description)
-       ON CONFLICT DO NOTHING`,
+       ON CONFLICT DO NOTHING
+       RETURNING 1)
+       SELECT count(*)::int AS stored FROM inserted`,
       [
         revisionId,
         rows.map((r) => r.language),
@@ -115,8 +118,8 @@ export const copyFilterValues = async (revisionId: string): Promise<number> => {
         rows.map((r) => r.reference),
         rows.map((r) => r.description)
       ]
-    );
-    return rows.length;
+    )) as { stored: number }[];
+    return stored;
   });
 };
 
@@ -149,11 +152,12 @@ export const filterValuesOnUnpublish = async (datasetId: string, unpublishedRevi
 };
 
 const PROGRESS_EVERY = 100;
+const DEFAULT_MAX_FAILURES_IN_A_ROW = 5;
 
 export interface FilterValuesBackfillResult {
   // revisions the site shows or will show
   revisions: number;
-  // revisions whose values were copied in this run
+  // revisions copied in this run, including those with no filter values to copy
   copied: number;
   // revisions whose values could not be copied
   failed: number;
@@ -163,8 +167,11 @@ export interface FilterValuesBackfillResult {
 
 // Copies the filter values of every revision the site shows or will show, the same revisions that have embeddings,
 // and removes the copies of every other revision. Copying a revision replaces what it had, so it is safe to run again.
-// It carries on past a revision that fails.
-export const backfillFilterValues = async (): Promise<FilterValuesBackfillResult> => {
+// It carries on past a revision that fails, but stops after maxFailuresInARow, as the database is then probably
+// unavailable.
+export const backfillFilterValues = async ({
+  maxFailuresInARow = DEFAULT_MAX_FAILURES_IN_A_ROW
+} = {}): Promise<FilterValuesBackfillResult> => {
   const ds = dbManager.getPublisherDataSource();
 
   const [{ removed }] = (await ds.query(`
@@ -179,13 +186,19 @@ export const backfillFilterValues = async (): Promise<FilterValuesBackfillResult
 
   let copied = 0;
   let failed = 0;
+  let failuresInARow = 0;
   for (const [i, revisionId] of revisions.entries()) {
     try {
       await copyFilterValues(revisionId);
       copied++;
+      failuresInARow = 0;
     } catch (err) {
       failed++;
+      failuresInARow++;
       logger.error(err, `search filter values backfill: could not copy revision ${revisionId}'s`);
+      if (failuresInARow >= maxFailuresInARow) {
+        throw new Error(`search filter values backfill: stopped after ${failuresInARow} failures in a row`);
+      }
     }
     if ((i + 1) % PROGRESS_EVERY === 0) {
       logger.info(`search filter values backfill: ${i + 1} of ${revisions.length} done, ${failed} failed`);

@@ -100,7 +100,8 @@ const spellingFields = (correction?: Correction): Pick<SmartSearchResultsDTO, 's
   correction ? { searched: correction.searched, corrected: correction.corrected } : {};
 
 // With match details on, says how each result was found and splits the count. matches says which results match the
-// search's words or a filter value, or is undefined when they all match its words. relatedCount is how many of count
+// search's words or a filter value, or is undefined when they all match its words and filter values weren't searched,
+// as for a search in quotes. relatedCount is how many of count
 // were found by meaning alone. keywords is the search as it was run, after any spelling correction.
 const withMatchDetails = async (
   locale: Locale,
@@ -120,7 +121,7 @@ const withMatchDetails = async (
     (result): SearchResultDTO => ({
       ...result,
       found_by: foundBy(result.id),
-      ...(config.search.filterValues ? { filter_matches: matches?.filterValues.get(result.id) ?? [] } : {})
+      ...(config.search.filterValues && matches ? { filter_matches: matches.filterValues.get(result.id) ?? [] } : {})
     })
   );
   return {

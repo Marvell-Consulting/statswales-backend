@@ -15,8 +15,8 @@ export interface SearchResultDTO {
   found_by?: 'words' | 'filter' | 'meaning';
   // smart search with match details on: the highlighted words, each with the search word it is a form of
   matched_words?: MatchedWord[];
-  // smart search with match details and filter values on: up to 2 of the result's filter values that have all the
-  // search's words, the best first
+  // smart search with match details and filter values on, unless the search is in quotes: up to 2 of the result's
+  // filter values that have all the search's words, the best first
   filter_matches?: FilterMatch[];
 }
 

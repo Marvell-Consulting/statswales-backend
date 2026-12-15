@@ -300,6 +300,19 @@ describe('Smart search by filter values', () => {
       }
     });
 
+    it('stops after the given number of failures in a row', async () => {
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query(`ALTER SCHEMA "${REV_ADMISSIONS}" RENAME TO "moved-away"`);
+      try {
+        await expect(backfillFilterValues({ maxFailuresInARow: 1 })).rejects.toThrow(
+          'stopped after 1 failures in a row'
+        );
+      } finally {
+        await ds.query(`ALTER SCHEMA "moved-away" RENAME TO "${REV_ADMISSIONS}"`);
+        await copyFilterValues(REV_ADMISSIONS);
+      }
+    });
+
     it('carries on past a revision whose values cannot be read, and counts it', async () => {
       const ds = dbManager.getPublisherDataSource();
       await ds.query(`ALTER SCHEMA "${REV_SCHEDULED}" RENAME TO "moved-away"`);
@@ -377,6 +390,17 @@ describe('Smart search by filter values', () => {
       expect(body.data[0].filter_matches).toEqual([
         { dimension: 'Condition', column: 'ConditionCode', reference: 'RESP', value: 'Respiratory conditions' }
       ]);
+    });
+
+    it('gives no filter matches to the results of a search in quotes, as it does not search filter values', async () => {
+      const body = await search('"asthma"');
+
+      expect(idsOf(body)).toEqual([DS_PRESCRIPTIONS]);
+      expect(body.data[0]).not.toHaveProperty('filter_matches');
+    });
+
+    it('says how many values it stored', async () => {
+      expect(await copyFilterValues(REV_ADMISSIONS)).toBe((await storedValues(REV_ADMISSIONS)).length);
     });
 
     it('gives a dataset with no matching filter values none', async () => {
