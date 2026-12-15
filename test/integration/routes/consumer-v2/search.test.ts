@@ -538,11 +538,14 @@ describe('Consumer V2 — GET /v2/search', () => {
       expect(embed).not.toHaveBeenCalled();
     });
 
-    it('still searches by meaning when the search has a lone double quote', async () => {
-      const body = await search({ keywords: 'teeth 6"' });
+    it('still searches by meaning when the search has a lone double quote or quotes with no words in them', async () => {
+      for (const keywords of ['teeth 6"', 'teeth ""', 'teeth “ ”']) {
+        jest.mocked(embed).mockClear();
+        const body = await search({ keywords });
 
-      expect(embed).toHaveBeenCalledWith('query', ['teeth 6"']);
-      expect(body.confidence).toBe('related');
+        expect(embed).toHaveBeenCalledTimes(1);
+        expect(body.confidence).toBe('related');
+      }
     });
 
     it('treats curly double quotes as straight ones, keeping the phrase', async () => {
