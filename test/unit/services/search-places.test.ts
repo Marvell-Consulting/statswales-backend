@@ -50,6 +50,14 @@ describe('findPlace', () => {
     expect(found('12" Powys rainfall')).toEqual({ names: ['Powys'], rest: '12" rainfall' });
   });
 
+  it('counts a place named twice as one place', () => {
+    expect(found('Cardiff buses Cardiff')?.names).toEqual(['Cardiff', 'Caerdydd']);
+  });
+
+  it('drops punctuation joining the place to the rest, so "Powys-2020" does not leave out 2020', () => {
+    expect(found('Powys-2020 data')).toEqual({ names: ['Powys'], rest: '2020 data' });
+  });
+
   it('gives every name of the place, in English and Welsh, so either can match a filter value', () => {
     expect(found('unemployment in Cardiff')?.names).toEqual(['Cardiff', 'Caerdydd']);
   });

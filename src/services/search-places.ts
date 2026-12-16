@@ -128,18 +128,19 @@ export const findPlace = (keywords: string): PlaceInSearch | undefined => {
   }
   if (found.length === 0) return undefined;
 
-  // the longest, then the first, so "Cardiff and Vale" is the health board and not Cardiff; any other place that
-  // doesn't overlap it means the search names two
+  // the longest, then the first, so "Cardiff and Vale" is the health board and not Cardiff; another place that
+  // doesn't overlap it means the search names two, though the same place named again is still one
   const [place] = found.sort((a, b) => b.length - a.length || a.start - b.start);
   const overlaps = (other: { start: number; length: number }): boolean =>
     other.start < place.start + place.length && place.start < other.start + other.length;
-  if (found.some((other) => !overlaps(other))) return undefined;
+  if (found.some((other) => other.place !== place.place && !overlaps(other))) return undefined;
 
   let before = place.start;
   while (before > 0 && SMALL_WORDS.has(words[before - 1].text)) before--;
   const last = place.start + place.length - 1;
-  const rest = `${keywords.slice(0, words[before].start)} ${keywords.slice(words[last].end)}`
-    .replace(/\s+/g, ' ')
-    .trim();
+  // punctuation joining the place to what follows is dropped with it, so "Powys-2020" doesn't leave "-2020", which
+  // would leave 2020 out
+  const after = keywords.slice(words[last].end).replace(/^[^\p{L}\p{M}\p{N}\s]+/u, '');
+  const rest = `${keywords.slice(0, words[before].start)} ${after}`.replace(/\s+/g, ' ').trim();
   return wordsOf(rest).length > 0 ? { place: place.place, rest } : undefined;
 };
