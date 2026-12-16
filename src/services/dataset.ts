@@ -34,6 +34,7 @@ import { UnknownException } from '../exceptions/unknown.exception';
 import { validateAndUpload } from './incoming-file-processor';
 import { removeAllDimensions, removeMeasure } from './dimension-processor';
 import { indexOnApproval, indexOnUnpublish } from './search-embeddings';
+import { filterValuesOnApproval, filterValuesOnUnpublish } from './search-filter-values';
 import { UserGroupRepository } from '../repositories/user-group';
 import { TaskService } from './task';
 import { TaskAction } from '../enums/task-action';
@@ -381,8 +382,9 @@ export class DatasetService {
     }
     const scheduledRevision = await RevisionRepository.approvePublication(revisionId, `${revisionId}.duckdb`, user);
     const approvedDataset = await DatasetRepository.publish(scheduledRevision);
-    // logs rather than throws if it fails, as search isn't worth blocking a publication for
+    // these log rather than throw if they fail, as search isn't worth blocking a publication for
     await indexOnApproval(revisionId);
+    await filterValuesOnApproval(revisionId);
     const time = Math.round(performance.now() - start);
     logger.info(`Publication approved, time: ${time}ms`);
 
@@ -595,9 +597,10 @@ export class DatasetService {
 
     logger.info(`Revision ${publishedRevision.id} marked as unpublished`);
 
-    // before the new draft's cube build, so the revision leaves search by meaning even if that build fails. It logs
-    // rather than throws if it fails.
+    // before the new draft's cube build, so the revision leaves search even if that build fails. These log rather than
+    // throw if they fail.
     await indexOnUnpublish(datasetId, publishedRevision.id);
+    await filterValuesOnUnpublish(datasetId, publishedRevision.id);
 
     await createAllCubeFiles(datasetId, draftRevision.id, user.id);
 

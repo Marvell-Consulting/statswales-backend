@@ -38,6 +38,9 @@ npm run search:load-words
 # optional: embed the published datasets for search by meaning, once the model service is running
 # and SEARCH_MODEL_SERVICE_URL is set (see model-service/README.md)
 npm run search:backfill-embeddings
+
+# optional: copy the published datasets' filter values for smart search's filter value search
+npm run search:backfill-filter-values
 ```
 
 ## Running the service
