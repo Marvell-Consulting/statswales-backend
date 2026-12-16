@@ -36,6 +36,9 @@ const formKeys = async (locale: Locale, words: string[]): Promise<Map<string, Se
       [...new Set(words.map(plain))]
     ])) as { form: string; base: string }[];
     for (const word of words) {
+      // A word is a base word of itself: the word list gives a few base words, such as "cymreig", only as the base of
+      // their other forms, so without this a search for one would not tie to them
+      keys.get(word)?.add(`base:${plain(word)}`);
       for (const row of rows) if (row.form === plain(word)) keys.get(word)?.add(`base:${row.base}`);
     }
   }
