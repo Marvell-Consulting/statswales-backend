@@ -35,7 +35,15 @@ BlobStorage.prototype.loadBuffer = jest.fn();
 const user: User = getTestUser('v2 search test user');
 let userGroup = getTestUserGroup('V2 Search Test Group');
 
-const SEARCH_FLAGS = ['wordForms', 'bothLanguages', 'spelling', 'languageNotice', 'filterValues', 'meaning'] as const;
+const SEARCH_FLAGS = [
+  'wordForms',
+  'bothLanguages',
+  'spelling',
+  'languageNotice',
+  'filterValues',
+  'meaning',
+  'matchDetails'
+] as const;
 
 const DS_DENTAL = '11111111-1111-4111-8311-111111111111';
 const REV_DENTAL = '11111111-1111-4111-8311-aaaaaaaaaaaa';
@@ -60,11 +68,19 @@ const REV_WELSH_ONLY = '33333333-3333-4333-8333-aaaaaaaaaa13';
 const DT_WELSH_ONLY = '33333333-3333-4333-8333-bbbbbbbbbb13';
 
 type SearchBody = {
-  data: { id: string; match_title: string; match_summary: string }[];
+  data: {
+    id: string;
+    match_title: string;
+    match_summary: string;
+    found_by?: string;
+    matched_words?: { word: string; searched: string }[];
+  }[];
   count: number;
   searched?: string;
   corrected?: Record<string, string>;
   confidence?: string;
+  match_count?: number;
+  related_count?: number;
 };
 const idsOf = (body: SearchBody): string[] => body.data.map((d) => d.id);
 
@@ -519,14 +535,142 @@ describe('Consumer V2 — GET /v2/search', () => {
       expect(body.data[0].match_title).toBe('Dental appointments in Cardiff');
     });
 
-    it('merges what it finds by meaning with the keyword results by reciprocal rank fusion', async () => {
+    it('puts the keyword results first, then the other datasets it finds by meaning', async () => {
       const body = await search({ keywords: 'bus' });
 
-      // bus: 1/61 for its keyword rank + 1/63 for its meaning rank; dental 1/61; Welsh-only 1/62
       expect(idsOf(body)).toEqual([DS_BUSES, DS_DENTAL, DS_WELSH_ONLY]);
       expect(body.count).toBe(3);
       expect(body.confidence).toBe('match');
       expect(body.data[0].match_title).toContain('<mark>');
+    });
+
+    it('puts every keyword result before the datasets found by meaning alone, however close their meaning', async () => {
+      // the 2 keyword results have no embeddings, so get no score by meaning, and the Welsh-only dataset, which has
+      // neither word, is found by meaning
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query(`DELETE FROM search_embedding WHERE revision_id = ANY($1) AND language = 'en-GB'`, [
+        [REV_DENTAL, REV_BUSES]
+      ]);
+      try {
+        const body = await search({ keywords: 'bus or dental' });
+
+        expect(idsOf(body).slice(0, 2).sort()).toEqual([DS_BUSES, DS_DENTAL].sort());
+        expect(idsOf(body)[2]).toBe(DS_WELSH_ONLY);
+        expect(body.count).toBe(3);
+      } finally {
+        for (const [revisionId, language, vector] of embeddings) {
+          if (language !== 'en-GB' || ![REV_DENTAL, REV_BUSES].includes(revisionId)) continue;
+          await ds.query(
+            `INSERT INTO search_embedding (revision_id, language, model, text_hash, vector) VALUES ($1, $2, 'model-a', 'h', $3)`,
+            [revisionId, language, vector]
+          );
+        }
+      }
+    });
+
+    it('keeps only as many datasets found by meaning alone as the related limit allows', async () => {
+      config.search.relatedLimit = 1;
+      try {
+        const bus = await search({ keywords: 'bus' });
+        expect(idsOf(bus)).toEqual([DS_BUSES, DS_DENTAL]);
+        expect(bus.count).toBe(2);
+
+        const teeth = await search({ keywords: 'teeth' });
+        expect(idsOf(teeth)).toEqual([DS_DENTAL]);
+        expect(teeth.count).toBe(1);
+      } finally {
+        config.search.relatedLimit = savedSearchConfig.relatedLimit;
+      }
+    });
+
+    it('gives no match details when they are off', async () => {
+      const body = await search({ keywords: 'bus' });
+
+      expect(body.data[0]).not.toHaveProperty('found_by');
+      expect(body.data[0]).not.toHaveProperty('matched_words');
+      expect(body).not.toHaveProperty('match_count');
+      expect(body).not.toHaveProperty('related_count');
+    });
+
+    describe('with match details on', () => {
+      beforeAll(() => {
+        config.search.matchDetails = true;
+      });
+
+      afterAll(() => {
+        config.search.matchDetails = false;
+      });
+
+      it('says which results match the words and which were found by meaning, and counts each', async () => {
+        const body = await search({ keywords: 'bus' });
+
+        expect(body.data.map((d) => [d.id, d.found_by])).toEqual([
+          [DS_BUSES, 'words'],
+          [DS_DENTAL, 'meaning'],
+          [DS_WELSH_ONLY, 'meaning']
+        ]);
+        expect(body.match_count).toBe(1);
+        expect(body.related_count).toBe(2);
+        expect(body.count).toBe(3);
+      });
+
+      it('counts a dataset with only some of the words as found by meaning, and gives the words it has', async () => {
+        const body = await search({ keywords: 'dental buses' });
+        const dental = body.data.find((d) => d.id === DS_DENTAL);
+
+        expect(dental?.found_by).toBe('meaning');
+        expect(dental?.matched_words).toEqual([{ word: 'dental', searched: 'dental' }]);
+        expect(body.match_count).toBe(0);
+        expect(body.confidence).toBe('related');
+      });
+
+      it('gives each word a result contains and the search word it is a form of', async () => {
+        const body = await search({ keywords: 'appointment' });
+
+        expect(body.data[0].id).toBe(DS_DENTAL);
+        expect(body.data[0].matched_words).toEqual([{ word: 'appointments', searched: 'appointment' }]);
+      });
+
+      it('gives a dataset found by meaning alone no matched words', async () => {
+        const body = await search({ keywords: 'bus' });
+
+        expect(body.data.find((d) => d.id === DS_WELSH_ONLY)?.matched_words).toEqual([]);
+      });
+
+      it('matches a Welsh word to the form of it that was searched for', async () => {
+        config.search.wordForms = true;
+        try {
+          const body = await search({ keywords: 'nghymru', lang: 'cy' });
+          const dental = body.data.find((d) => d.id === DS_DENTAL);
+
+          expect(dental?.found_by).toBe('words');
+          expect(dental?.matched_words).toEqual([{ word: 'cymru', searched: 'nghymru' }]);
+        } finally {
+          config.search.wordForms = false;
+        }
+      });
+
+      it('says every result of a search in quotes matches its words', async () => {
+        const body = await search({ keywords: '"bus"' });
+
+        expect(body.data.map((d) => d.found_by)).toEqual(['words']);
+        expect(body.match_count).toBe(1);
+        expect(body.related_count).toBe(0);
+      });
+
+      it('says every result matches its words when search by meaning is off', async () => {
+        config.search.meaning = false;
+        try {
+          const body = await search({ keywords: 'bus' });
+
+          expect(body.data.map((d) => [d.id, d.found_by])).toEqual([[DS_BUSES, 'words']]);
+          expect(body.data[0].matched_words).toEqual([{ word: 'bus', searched: 'bus' }]);
+          expect(body.match_count).toBe(1);
+          expect(body.related_count).toBe(0);
+        } finally {
+          config.search.meaning = true;
+        }
+      });
     });
 
     it('searches exactly, without search by meaning, when the search has double quotes', async () => {

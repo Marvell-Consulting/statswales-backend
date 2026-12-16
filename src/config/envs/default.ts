@@ -9,6 +9,7 @@ import { Locale } from '../../enums/locale';
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 2500;
 const DEFAULT_MODEL_TIMEOUT_MS = 500;
+const DEFAULT_RELATED_LIMIT = 10;
 
 // a whole number above zero (leading zeros allowed), or the fallback for anything else, such as '100ms',
 // '-5', '0' or '1.5'
@@ -139,8 +140,10 @@ export const getDefaultConfig = (): AppConfig => {
       languageNotice: process.env.SEARCH_LANGUAGE_NOTICE === 'true',
       filterValues: process.env.SEARCH_FILTER_VALUES === 'true',
       meaning: process.env.SEARCH_MEANING === 'true',
+      matchDetails: process.env.SEARCH_MATCH_DETAILS === 'true',
       modelServiceUrl: process.env.SEARCH_MODEL_SERVICE_URL || '',
-      modelTimeoutMs: parsePositiveInt(process.env.SEARCH_MODEL_TIMEOUT_MS, DEFAULT_MODEL_TIMEOUT_MS)
+      modelTimeoutMs: parsePositiveInt(process.env.SEARCH_MODEL_TIMEOUT_MS, DEFAULT_MODEL_TIMEOUT_MS),
+      relatedLimit: parsePositiveInt(process.env.SEARCH_RELATED_LIMIT, DEFAULT_RELATED_LIMIT)
     }
   };
 };
