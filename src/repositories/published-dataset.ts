@@ -449,6 +449,29 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
     return filterValueMatches(locale, simpleTsqueryQuery(tsquery));
   },
 
+  // The filter values that are one of the given place names as a whole, compared as placeText compares them, so "Powys"
+  // matches "Powys" but not "Powys Teaching Health Board"
+  async placeValueMatches(locale: Locale, names: string[]): Promise<FilterValueMatch[]> {
+    if (names.length === 0) return [];
+    const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
+    return getBaseSearchQuery(lang)
+      .innerJoin('search_filter_value', 'sfv', 'sfv.revision_id = pr.revision_id AND sfv.language = :lang')
+      .andWhere(
+        `btrim(regexp_replace(lower(unaccent(sfv.description)), '[^[:alnum:]]+', ' ', 'g')) IN (:...placeNames)`,
+        { placeNames: names }
+      )
+      .select([
+        'd.id AS id',
+        'sfv.dimension_name AS dimension',
+        'sfv.fact_table_column AS column',
+        'sfv.reference AS reference',
+        'sfv.description AS value'
+      ])
+      .orderBy('d.first_published_at', 'DESC')
+      .addOrderBy('sfv.dimension_name')
+      .getRawMany();
+  },
+
   // The embeddings from the given model of the revision each dataset the site shows, in the given language
   async searchEmbeddings(
     locale: Locale,

@@ -8,6 +8,7 @@ import { logger } from '../utils/logger';
 import { modelServiceConfigured } from './model-service';
 import { addMatchedWords } from './search-match-details';
 import { searchByMeaning } from './search-meaning';
+import { findPlace, placeText } from './search-places';
 import { addSimilarWords } from './search-word-vectors';
 import { Correction, correctSpelling } from './spelling';
 import { welshWordFormsQuery } from './welsh-word-forms';
@@ -42,38 +43,70 @@ const keywordSearch = async (locale: Locale, keywords: string): Promise<KeywordS
   };
 };
 
-// What a search matched: the datasets with its words, in order, then the other datasets with a filter value that has
-// them, in order of their best value, and up to 2 such values for each dataset either way
+// What a search matched: the datasets with its words, in order, then the other datasets with the rest of its words
+// and the place it names as a filter value, then the other datasets with a filter value that has its words, in order
+// of their best value, and up to 2 such values for each dataset, the place's first
 interface Matches {
   words: string[];
+  places: string[];
   filters: string[];
   filterValues: Map<string, FilterMatch[]>;
 }
 
 const FILTER_MATCHES_PER_DATASET = 2;
 
-const findMatches = async (search: KeywordSearch): Promise<Matches> => {
-  const words = await search.rank();
-  if (!config.search.filterValues) return { words, filters: [], filterValues: new Map() };
+const noPlaceMatches = { ids: [] as string[], values: [] as FilterValueMatch[] };
 
-  const filterValues = new Map<string, FilterMatch[]>();
-  for (const { id, dimension, column, reference, value } of await search.filterValues()) {
-    const values = filterValues.get(id) ?? [];
-    if (values.length < FILTER_MATCHES_PER_DATASET) values.push({ dimension, column, reference, value });
-    filterValues.set(id, values);
-  }
-  const withWords = new Set(words);
-  return { words, filters: [...filterValues.keys()].filter((id) => !withWords.has(id)), filterValues };
+// With the place rule on, the datasets without all the search's words that have the rest of them and the place it
+// names as a whole filter value, in the order the rest ranks them, and the place's values for these datasets and for
+// those that have all the words. A place alone, such as "Powys", is left to the search as it is.
+const findPlaceMatches = async (
+  locale: Locale,
+  keywords: string,
+  words: Set<string>
+): Promise<{ ids: string[]; values: FilterValueMatch[] }> => {
+  if (!config.search.places) return noPlaceMatches;
+  const found = findPlace(keywords);
+  if (!found) return noPlaceMatches;
+
+  const values = await PublishedDatasetRepository.placeValueMatches(locale, found.place.names.map(placeText));
+  if (values.length === 0) return noPlaceMatches;
+  const withPlace = new Set(values.map((value) => value.id));
+  const rest = await (await keywordSearch(locale, found.rest)).rank();
+  const ids = rest.filter((id) => withPlace.has(id) && !words.has(id));
+  const shown = new Set([...words, ...ids]);
+  return { ids, values: values.filter((value) => shown.has(value.id)) };
 };
 
-const matched = (m: Matches): number => m.words.length + m.filters.length;
+const findMatches =
+  (locale: Locale) =>
+  async (search: KeywordSearch, keywords: string): Promise<Matches> => {
+    const words = await search.rank();
+    if (!config.search.filterValues) return { words, places: [], filters: [], filterValues: new Map() };
+
+    const withWords = new Set(words);
+    const places = await findPlaceMatches(locale, keywords, withWords);
+    const filterValues = new Map<string, FilterMatch[]>();
+    const filterMatches = await search.filterValues();
+    for (const { id, dimension, column, reference, value } of [...places.values, ...filterMatches]) {
+      const values = filterValues.get(id) ?? [];
+      const known = values.some((v) => v.column === column && v.reference === reference);
+      if (!known && values.length < FILTER_MATCHES_PER_DATASET) values.push({ dimension, column, reference, value });
+      filterValues.set(id, values);
+    }
+    const shown = new Set([...words, ...places.ids]);
+    const filters = [...new Set(filterMatches.map((match) => match.id))].filter((id) => !shown.has(id));
+    return { words, places: places.ids, filters, filterValues };
+  };
+
+const matched = (m: Matches): number => m.words.length + m.places.length + m.filters.length;
 
 // When nothing matched, the search with any misspelt words corrected, if that finds something. Correction is an extra,
 // so if looking for a correction or the corrected search fails, it is logged and the search as typed is kept.
 const correctedSearch = async <T>(
   locale: Locale,
   keywords: string,
-  run: (search: KeywordSearch) => Promise<T>,
+  run: (search: KeywordSearch, searched: string) => Promise<T>,
   found: (result: T) => boolean
 ): Promise<{ correction: Correction; search: KeywordSearch; result: T } | undefined> => {
   let correction: Correction | undefined;
@@ -87,7 +120,7 @@ const correctedSearch = async <T>(
 
   try {
     const search = await keywordSearch(locale, correction.searched);
-    const result = await run(search);
+    const result = await run(search, correction.searched);
     // a correction that also finds nothing isn't reported, as saying what was searched for instead would only point
     // to another empty search
     return found(result) ? { correction, search, result } : undefined;
@@ -112,7 +145,7 @@ const withMatchDetails = async (
   relatedCount = 0
 ): Promise<SmartSearchResultsDTO> => {
   if (!config.search.matchDetails) return results;
-  const words = new Set(matches?.words);
+  const words = new Set([...(matches?.words ?? []), ...(matches?.places ?? [])]);
   const filters = new Set(matches?.filters);
   const foundBy = (id: string): SearchResultDTO['found_by'] => {
     if (!matches || words.has(id)) return 'words';
@@ -173,11 +206,11 @@ const searchRanked = async (
 ): Promise<SmartSearchResultsDTO> => {
   let byMeaning = withMeaning ? findByMeaning(locale, keywords) : undefined;
   let search = await keywordSearch(locale, keywords);
-  let matches = await findMatches(search);
+  let matches = await findMatches(locale)(search, keywords);
   let correction: Correction | undefined;
 
   if (config.search.spelling && matched(matches) === 0) {
-    const corrected = await correctedSearch(locale, keywords, findMatches, (m) => matched(m) > 0);
+    const corrected = await correctedSearch(locale, keywords, findMatches(locale), (m) => matched(m) > 0);
     if (corrected) {
       ({ correction, search, result: matches } = corrected);
       if (withMeaning) byMeaning = findByMeaning(locale, correction.searched);
@@ -194,7 +227,7 @@ const searchRanked = async (
     return withMatchDetails(locale, searched, { ...(await search.page(page, limit)), ...spellingFields(correction) });
   }
 
-  const matching = [...matches.words, ...matches.filters];
+  const matching = [...matches.words, ...matches.places, ...matches.filters];
   const matchingIds = new Set(matching);
   const related = (meaningIds ?? []).filter((id) => !matchingIds.has(id)).slice(0, config.search.relatedLimit);
   const joined = [...matching, ...related];

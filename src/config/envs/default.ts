@@ -149,6 +149,7 @@ export const getDefaultConfig = (): AppConfig => {
       filterValues: process.env.SEARCH_FILTER_VALUES === 'true',
       meaning: process.env.SEARCH_MEANING === 'true',
       matchDetails: process.env.SEARCH_MATCH_DETAILS === 'true',
+      places: process.env.SEARCH_PLACES === 'true',
       modelServiceUrl: process.env.SEARCH_MODEL_SERVICE_URL || '',
       modelTimeoutMs: parsePositiveInt(process.env.SEARCH_MODEL_TIMEOUT_MS, DEFAULT_MODEL_TIMEOUT_MS),
       relatedLimit: parsePositiveInt(process.env.SEARCH_RELATED_LIMIT, DEFAULT_RELATED_LIMIT),
