@@ -160,6 +160,11 @@ jest.mock('../../../src/services/search-filter-values', () => ({
   filterValuesOnUnpublish: (...a: unknown[]) => mockFilterValuesOnUnpublish(...a)
 }));
 
+const mockWordVectorsOnApproval = jest.fn();
+jest.mock('../../../src/services/search-word-vectors', () => ({
+  wordVectorsOnApproval: (...a: unknown[]) => mockWordVectorsOnApproval(...a)
+}));
+
 const mockCreateAllCubeFiles = jest.fn();
 jest.mock('../../../src/services/cube-builder', () => ({
   createAllCubeFiles: (...a: unknown[]) => mockCreateAllCubeFiles(...a)
@@ -589,6 +594,7 @@ describe('DatasetService', () => {
       await service.approvePublication('ds-1', 'rev-1', user);
 
       expect(mockFilterValuesOnApproval).toHaveBeenCalledWith('rev-1');
+      expect(mockWordVectorsOnApproval).toHaveBeenCalledWith('rev-1');
       expect(mockFilterValuesOnApproval.mock.invocationCallOrder[0]).toBeGreaterThan(
         mockDatasetPublish.mock.invocationCallOrder[0]
       );

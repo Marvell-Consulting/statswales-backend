@@ -39,6 +39,10 @@ npm run search:load-words
 # and SEARCH_MODEL_SERVICE_URL is set (see model-service/README.md)
 npm run search:backfill-embeddings
 
+# optional: embed the words of the published datasets for smart search's similar words, once the model service is
+# running
+npm run search:backfill-word-vectors
+
 # optional: copy the published datasets' filter values for smart search's filter value search
 npm run search:backfill-filter-values
 ```

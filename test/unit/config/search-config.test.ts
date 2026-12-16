@@ -65,6 +65,18 @@ describe('search config', () => {
     }
   );
 
+  it('counts words as similar at 0.91 unless SEARCH_SIMILAR_WORD_THRESHOLD gives a number between 0 and 1', () => {
+    delete process.env.SEARCH_SIMILAR_WORD_THRESHOLD;
+    expect(getDefaultConfig().search.similarWordThreshold).toBe(0.91);
+    process.env.SEARCH_SIMILAR_WORD_THRESHOLD = '0.85';
+    expect(getDefaultConfig().search.similarWordThreshold).toBe(0.85);
+    for (const value of ['1.5', '-0.2', 'close', '']) {
+      process.env.SEARCH_SIMILAR_WORD_THRESHOLD = value;
+      expect(getDefaultConfig().search.similarWordThreshold).toBe(0.91);
+    }
+    delete process.env.SEARCH_SIMILAR_WORD_THRESHOLD;
+  });
+
   it('keeps at most 10 datasets found by meaning unless SEARCH_RELATED_LIMIT says otherwise', () => {
     delete process.env.SEARCH_RELATED_LIMIT;
     expect(getDefaultConfig().search.relatedLimit).toBe(10);

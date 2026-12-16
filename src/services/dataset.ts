@@ -35,6 +35,7 @@ import { validateAndUpload } from './incoming-file-processor';
 import { removeAllDimensions, removeMeasure } from './dimension-processor';
 import { indexOnApproval, indexOnUnpublish } from './search-embeddings';
 import { filterValuesOnApproval, filterValuesOnUnpublish } from './search-filter-values';
+import { wordVectorsOnApproval } from './search-word-vectors';
 import { UserGroupRepository } from '../repositories/user-group';
 import { TaskService } from './task';
 import { TaskAction } from '../enums/task-action';
@@ -385,6 +386,7 @@ export class DatasetService {
     // these log rather than throw if they fail, as search isn't worth blocking a publication for
     await indexOnApproval(revisionId);
     await filterValuesOnApproval(revisionId);
+    await wordVectorsOnApproval(revisionId);
     const time = Math.round(performance.now() - start);
     logger.info(`Publication approved, time: ${time}ms`);
 

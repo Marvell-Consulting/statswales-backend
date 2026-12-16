@@ -10,6 +10,7 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 2500;
 const DEFAULT_MODEL_TIMEOUT_MS = 500;
 const DEFAULT_RELATED_LIMIT = 10;
+const DEFAULT_SIMILAR_WORD_THRESHOLD = 0.91;
 
 // a whole number above zero (leading zeros allowed), or the fallback for anything else, such as '100ms',
 // '-5', '0' or '1.5'
@@ -17,6 +18,13 @@ const parsePositiveInt = (value: string | undefined, fallback: number): number =
   const trimmed = value?.trim() ?? '';
   const parsed = /^\d+$/.test(trimmed) ? parseInt(trimmed, 10) : 0;
   return parsed > 0 ? parsed : fallback;
+};
+
+// a number from 0 to 1, or the fallback for anything else
+const parseFraction = (value: string | undefined, fallback: number): number => {
+  const trimmed = value?.trim() ?? '';
+  const parsed = /^\d*\.?\d+$/.test(trimmed) ? parseFloat(trimmed) : NaN;
+  return parsed >= 0 && parsed <= 1 ? parsed : fallback;
 };
 
 export const getDefaultConfig = (): AppConfig => {
@@ -143,7 +151,8 @@ export const getDefaultConfig = (): AppConfig => {
       matchDetails: process.env.SEARCH_MATCH_DETAILS === 'true',
       modelServiceUrl: process.env.SEARCH_MODEL_SERVICE_URL || '',
       modelTimeoutMs: parsePositiveInt(process.env.SEARCH_MODEL_TIMEOUT_MS, DEFAULT_MODEL_TIMEOUT_MS),
-      relatedLimit: parsePositiveInt(process.env.SEARCH_RELATED_LIMIT, DEFAULT_RELATED_LIMIT)
+      relatedLimit: parsePositiveInt(process.env.SEARCH_RELATED_LIMIT, DEFAULT_RELATED_LIMIT),
+      similarWordThreshold: parseFraction(process.env.SEARCH_SIMILAR_WORD_THRESHOLD, DEFAULT_SIMILAR_WORD_THRESHOLD)
     }
   };
 };
