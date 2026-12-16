@@ -475,6 +475,23 @@ describe('Smart search similar words', () => {
       for (const result of body.data) expect(result.similar_words).toEqual([]);
     });
 
+    it('gives an empty list of similar words when the word vectors cannot be read', async () => {
+      const ds = dbManager.getPublisherDataSource();
+      const query = ds.query.bind(ds);
+      const spy = jest.spyOn(ds, 'query').mockImplementation((sql: string, ...rest: unknown[]) => {
+        if (sql.includes('FROM search_word_vector')) return Promise.reject(new Error('read failed'));
+        return (query as (...args: unknown[]) => Promise<unknown>)(sql, ...rest);
+      });
+      try {
+        const body = await search('teeth');
+
+        expect(body.data.find((d) => d.id === DS_DENTAL)?.found_by).toBe('meaning');
+        for (const result of body.data) expect(result.similar_words).toEqual([]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('makes no call to the model service beyond the one for the search', async () => {
       jest.mocked(embed).mockClear();
 

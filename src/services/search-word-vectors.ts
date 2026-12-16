@@ -297,7 +297,7 @@ const inShownText = async (language: Language, words: string[]): Promise<Set<str
 
 // Gives each result found by meaning alone up to 2 words of its title and summary closest in meaning to a search
 // word, best first, leaving out the search's words and the words highlighted in the result. Other results get none.
-// Similar words are an extra, so if the vectors can't be read it is logged and the results are returned without them.
+// Similar words are an extra, so if the vectors can't be read it is logged and each result gets an empty list.
 export const addSimilarWords = async (
   locale: Locale,
   model: string,
@@ -338,7 +338,7 @@ export const addSimilarWords = async (
     );
   } catch (err) {
     logger.error(err, 'smart search: could not read the word vectors for similar words');
-    return results;
+    return results.map((result) => ({ ...result, similar_words: [] }));
   }
 
   const searchVectors = searchWords.flatMap((word) => {
