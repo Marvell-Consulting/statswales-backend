@@ -277,8 +277,9 @@ const dot = (a: number[], b: number[]): number => {
   return sum;
 };
 
-// The given words that are in the title or summary of a revision the site shows, in the language. Words are only
-// letters, as wordsOf gives them, so they are safe in a regular expression.
+// The given words that are in the title or summary of a revision the site shows, in the language. The text is
+// compared without accents, as wordsOf gives words, by splitting each letter from its accents (NFKD) and dropping the
+// combining accents. Words are only letters, so they are safe in a regular expression.
 const inShownText = async (language: Language, words: string[]): Promise<Set<string>> => {
   if (words.length === 0) return new Set();
   const rows = (await dbManager.getPublisherDataSource().query(
@@ -287,7 +288,8 @@ const inShownText = async (language: Language, words: string[]): Promise<Set<str
         SELECT 1 FROM revision_metadata rm
          WHERE rm.revision_id IN (${SHOWN_REVISIONS})
            AND (position('en' in lower(rm.language)) > 0) = ($1 = 'en-GB')
-           AND concat_ws(' ', rm.title, rm.summary) ~* ('\\m' || w || '\\M'))`,
+           AND regexp_replace(normalize(concat_ws(' ', rm.title, rm.summary), NFKD), '[\\u0300-\\u036f]', '', 'g')
+               ~* ('\\m' || w || '\\M'))`,
     [language, words]
   )) as { w: string }[];
   return new Set(rows.map((r) => r.w));

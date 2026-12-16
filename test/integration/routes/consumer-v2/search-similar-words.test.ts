@@ -440,6 +440,33 @@ describe('Smart search similar words', () => {
           );
         }
       });
+
+      it('finds similar words for a word with accents in the published text', async () => {
+        await ds().query(
+          "UPDATE revision SET publish_at = now() - interval '1 minute', approved_at = now() - interval '1 minute' WHERE id = $1",
+          [REV_SCHEDULED]
+        );
+        await ds().query(
+          "UPDATE revision_metadata SET title = 'Orthodóntic waiting times' WHERE revision_id = $1 AND language = 'en-GB'",
+          [REV_SCHEDULED]
+        );
+        try {
+          const body = await search('orthodontic');
+
+          expect(body.data.find((d) => d.id === DS_DENTAL)?.similar_words).toEqual(
+            expect.arrayContaining([{ word: 'Dental', similar_to: 'orthodontic' }])
+          );
+        } finally {
+          await ds().query(
+            "UPDATE revision_metadata SET title = 'Orthodontic waiting times' WHERE revision_id = $1 AND language = 'en-GB'",
+            [REV_SCHEDULED]
+          );
+          await ds().query(
+            "UPDATE revision SET publish_at = now() + interval '7 days', approved_at = now() + interval '7 days' WHERE id = $1",
+            [REV_SCHEDULED]
+          );
+        }
+      });
     });
 
     it('gives nothing when no search word has a vector', async () => {
