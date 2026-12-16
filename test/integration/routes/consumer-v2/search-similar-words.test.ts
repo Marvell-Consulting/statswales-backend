@@ -401,6 +401,47 @@ describe('Smart search similar words', () => {
       expect(dental?.similar_words?.map((s) => s.word.toLowerCase())).not.toContain('dental');
     });
 
+    describe('a search word only in the text of a revision the site does not show yet', () => {
+      // "orthodontic" is only in the scheduled revision's title. Its vector is stored ahead of publication, and here is
+      // made close to "dental" and "orthodontist", which are in a shown revision's text.
+      const ds = () => dbManager.getPublisherDataSource();
+
+      beforeAll(async () => {
+        await ds().query("UPDATE search_word_vector SET vector = '{1,0,0}' WHERE word = 'orthodontic'");
+      });
+
+      afterAll(async () => {
+        await ds().query("UPDATE search_word_vector SET vector = '{0,0,1}' WHERE word = 'orthodontic'");
+      });
+
+      it('finds no similar words before the revision is published', async () => {
+        const body = await search('orthodontic');
+        const dental = body.data.find((d) => d.id === DS_DENTAL);
+
+        expect(dental?.found_by).toBe('meaning');
+        expect(dental?.similar_words).toEqual([]);
+      });
+
+      it('finds similar words once the revision is published', async () => {
+        await ds().query(
+          "UPDATE revision SET publish_at = now() - interval '1 minute', approved_at = now() - interval '1 minute' WHERE id = $1",
+          [REV_SCHEDULED]
+        );
+        try {
+          const body = await search('orthodontic');
+
+          expect(body.data.find((d) => d.id === DS_DENTAL)?.similar_words).toEqual(
+            expect.arrayContaining([{ word: 'Dental', similar_to: 'orthodontic' }])
+          );
+        } finally {
+          await ds().query(
+            "UPDATE revision SET publish_at = now() + interval '7 days', approved_at = now() + interval '7 days' WHERE id = $1",
+            [REV_SCHEDULED]
+          );
+        }
+      });
+    });
+
     it('gives nothing when no search word has a vector', async () => {
       const body = await search('molars');
 

@@ -5,12 +5,15 @@ import { Locale } from '../enums/locale';
 import { logger } from '../utils/logger';
 
 import { embed, modelName, modelServiceConfigured } from './model-service';
-import { REVISIONS_TO_EMBED } from './search-embeddings';
+import { REVISIONS_TO_EMBED, SHOWN_REVISIONS } from './search-embeddings';
 
 // Smart search's similar words (SW-1374): a dataset found by meaning alone shows up to 2 words in its title and
 // summary closest in meaning to the search's words, such as "dental" for "teeth". Every word in the text of the
 // revisions the site shows or will show has a stored vector, so a search compares stored vectors and makes no extra
 // call to the model service. A search word that isn't in that text has no vector, and finds no similar words.
+//
+// The words of a revision the site will show later are embedded ahead of publication, so they are ready. A search word
+// is only compared once it is in the text of a revision the site shows.
 
 const WORD = /[\p{L}\p{M}]+/gu;
 const MIN_LETTERS = 3;
@@ -274,6 +277,22 @@ const dot = (a: number[], b: number[]): number => {
   return sum;
 };
 
+// The given words that are in the title or summary of a revision the site shows, in the language. Words are only
+// letters, as wordsOf gives them, so they are safe in a regular expression.
+const inShownText = async (language: Language, words: string[]): Promise<Set<string>> => {
+  if (words.length === 0) return new Set();
+  const rows = (await dbManager.getPublisherDataSource().query(
+    `SELECT w FROM unnest($2::text[]) AS w
+      WHERE EXISTS (
+        SELECT 1 FROM revision_metadata rm
+         WHERE rm.revision_id IN (${SHOWN_REVISIONS})
+           AND (position('en' in lower(rm.language)) > 0) = ($1 = 'en-GB')
+           AND concat_ws(' ', rm.title, rm.summary) ~* ('\\m' || w || '\\M'))`,
+    [language, words]
+  )) as { w: string }[];
+  return new Set(rows.map((r) => r.w));
+};
+
 // Gives each result found by meaning alone up to 2 words of its title and summary closest in meaning to a search
 // word, best first, leaving out the search's words and the words highlighted in the result. Other results get none.
 // Similar words are an extra, so if the vectors can't be read it is logged and the results are returned without them.
@@ -300,17 +319,21 @@ export const addSimilarWords = async (
   const lookup = [...new Set([...searchWords, ...[...candidates.values()].flat().map((w) => w.word)])];
 
   let vectors: Map<string, number[]>;
+  let shownSearchWords: Set<string>;
   try {
+    const ds = dbManager.getPublisherDataSource();
     const rows =
       searchWords.length === 0 || candidates.size === 0
         ? []
-        : ((await dbManager
-            .getPublisherDataSource()
-            .query(
-              'SELECT word, vector FROM search_word_vector WHERE language = $1 AND model = $2 AND word = ANY($3)',
-              [language, model, lookup]
-            )) as { word: string; vector: number[] }[]);
+        : ((await ds.query(
+            'SELECT word, vector FROM search_word_vector WHERE language = $1 AND model = $2 AND word = ANY($3)',
+            [language, model, lookup]
+          )) as { word: string; vector: number[] }[]);
     vectors = new Map(rows.map((r) => [r.word, r.vector]));
+    shownSearchWords = await inShownText(
+      language,
+      searchWords.filter((word) => vectors.has(word))
+    );
   } catch (err) {
     logger.error(err, 'smart search: could not read the word vectors for similar words');
     return results;
@@ -318,7 +341,7 @@ export const addSimilarWords = async (
 
   const searchVectors = searchWords.flatMap((word) => {
     const vector = vectors.get(word);
-    return vector ? [{ word, vector }] : [];
+    return vector && shownSearchWords.has(word) ? [{ word, vector }] : [];
   });
 
   return results.map((result) => {

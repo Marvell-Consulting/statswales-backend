@@ -127,14 +127,17 @@ export const indexOnUnpublish = async (datasetId: string, unpublishedRevisionId:
     );
 };
 
-// The revisions that need embeddings: the one each dataset shows, as in shownRevision, and any approved revision the
-// site will show later, once its publish or approval time passes, so its embeddings are ready.
-export const REVISIONS_TO_EMBED = `
+// The revision each dataset shows, as in shownRevision
+export const SHOWN_REVISIONS = `
   SELECT id FROM (
     SELECT DISTINCT ON (dataset_id) id FROM revision
      WHERE publish_at < now() AND approved_at < now() AND unpublished_at IS NULL
      ORDER BY dataset_id, publish_at DESC
-  ) shown
+  ) shown`;
+
+// The revisions that need embeddings: the one each dataset shows, and any approved revision the site will show later,
+// once its publish or approval time passes, so its embeddings are ready.
+export const REVISIONS_TO_EMBED = `${SHOWN_REVISIONS}
   UNION
   SELECT id FROM revision
    WHERE approved_at IS NOT NULL AND unpublished_at IS NULL AND (publish_at >= now() OR approved_at >= now())`;
