@@ -44,6 +44,8 @@ jobs:
       # with sigstore/fulcio when running outside of PRs.
       id-token: write
       security-events: write
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
 
     steps:
       # A manual run publishes and signs the image like a push to main does, so only allow it on main, otherwise anyone
@@ -80,6 +82,17 @@ jobs:
       # Set up QEMU for multi-platform builds
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+
+      # Sign in to Docker Hub before anything pulls from it (BuildKit and the base image), as Docker Hub allows more pulls
+      # signed in than the shared, anonymous limit GitHub's runners hit. Skipped without the secrets, as for Dependabot
+      # and forks, which then pull anonymously.
+      # https://github.com/docker/login-action
+      - name: Log into Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Set up BuildKit Docker container builder to be able to build
       # multi-platform images and export cache

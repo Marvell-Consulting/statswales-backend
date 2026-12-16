@@ -22,6 +22,11 @@ jobs:
       # postgres config should match the env vars set in test/helpers/jest-setup.ts
       postgres:
         image: postgres:latest
+        # Signed in, Docker Hub allows more pulls than the shared, anonymous limit GitHub's runners hit. Without the
+        # secrets, as for Dependabot and forks, the runner pulls anonymously.
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
