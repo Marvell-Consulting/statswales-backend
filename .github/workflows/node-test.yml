@@ -23,7 +23,9 @@ jobs:
       postgres:
         image: postgres:latest
         # Signed in, Docker Hub allows more pulls than the shared, anonymous limit GitHub's runners hit. Without the
-        # secrets, as for Dependabot and forks, the runner pulls anonymously.
+        # secrets, as for Dependabot and forks, these are empty and the runner pulls anonymously: it only signs in for a
+        # service when both the username and the password are set, so empty ones can't fail the job (see
+        # ContainerRegistryLogin in actions/runner, src/Runner.Worker/ContainerOperationProvider.cs).
         credentials:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
