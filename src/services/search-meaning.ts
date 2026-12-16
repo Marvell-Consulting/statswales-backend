@@ -1,3 +1,4 @@
+import { config } from '../config';
 import { Locale } from '../enums/locale';
 import { PublishedDatasetRepository } from '../repositories/published-dataset';
 import { logger } from '../utils/logger';
@@ -91,7 +92,8 @@ const embeddingsFor = async (lang: Locale, model: string): Promise<Embeddings> =
 };
 
 // The ids of the datasets whose title and summary are closest in meaning to the search, best first, at most
-// MEANING_RESULTS, and the model that compared them. Throws if the model service fails.
+// MEANING_RESULTS, and the model that compared them. A dataset must score at least the minimum for the site's
+// language, so a search that nothing fits finds nothing rather than the least bad. Throws if the model service fails.
 export const searchByMeaning = async (locale: Locale, text: string): Promise<{ model: string; ids: string[] }> => {
   const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
   const {
@@ -112,7 +114,13 @@ export const searchByMeaning = async (locale: Locale, text: string): Promise<{ m
     for (let d = 0; d < dims; d++) score += query[d] * vectors[offset + d];
     scores[i] = score;
   }
-  const best = [...scores.keys()].sort((a, b) => scores[b] - scores[a]).slice(0, MEANING_RESULTS);
+  const minScore =
+    lang === Locale.EnglishGb ? config.search.relatedMinScoreEnglish : config.search.relatedMinScoreWelsh;
+  const best = [...scores.keys()]
+    .filter((i) => scores[i] >= minScore)
+    .sort((a, b) => scores[b] - scores[a])
+    .slice(0, MEANING_RESULTS);
+  if (best.length === 0) return { model, ids: [] };
 
   // the embeddings can be a minute or two old, so keep only revisions the site still shows
   const shown = new Set(

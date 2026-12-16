@@ -135,6 +135,10 @@ export interface AppConfig {
     modelTimeoutMs: number;
     // the most datasets found by meaning alone that a search returns, after the datasets that match its words
     relatedLimit: number;
+    // how close in meaning, from 0 to 1, a dataset must be to the search to be found by meaning, on the English and the
+    // Welsh site. The model scores Welsh text higher, so Welsh needs its own
+    relatedMinScoreEnglish: number;
+    relatedMinScoreWelsh: number;
     // how close in meaning, from 0 to 1, a word in a related dataset's text must be to a search word to be shown as
     // a similar word
     similarWordThreshold: number;
