@@ -78,6 +78,25 @@ describe('search config', () => {
     delete process.env.SEARCH_SIMILAR_WORD_THRESHOLD;
   });
 
+  it('needs a score of 0.81 in English and 0.80 in Welsh for a dataset found by meaning alone, unless set', () => {
+    delete process.env.SEARCH_RELATED_MIN_SCORE_EN;
+    delete process.env.SEARCH_RELATED_MIN_SCORE_CY;
+    expect(getDefaultConfig().search.relatedMinScoreEnglish).toBe(0.81);
+    expect(getDefaultConfig().search.relatedMinScoreWelsh).toBe(0.8);
+
+    process.env.SEARCH_RELATED_MIN_SCORE_EN = '0.83';
+    process.env.SEARCH_RELATED_MIN_SCORE_CY = '0.88';
+    expect(getDefaultConfig().search.relatedMinScoreEnglish).toBe(0.83);
+    expect(getDefaultConfig().search.relatedMinScoreWelsh).toBe(0.88);
+
+    for (const value of ['1.5', '-0.2', 'high', '']) {
+      process.env.SEARCH_RELATED_MIN_SCORE_EN = value;
+      process.env.SEARCH_RELATED_MIN_SCORE_CY = value;
+      expect(getDefaultConfig().search.relatedMinScoreEnglish).toBe(0.81);
+      expect(getDefaultConfig().search.relatedMinScoreWelsh).toBe(0.8);
+    }
+  });
+
   it('keeps at most 10 datasets found by meaning unless SEARCH_RELATED_LIMIT says otherwise', () => {
     delete process.env.SEARCH_RELATED_LIMIT;
     expect(getDefaultConfig().search.relatedLimit).toBe(10);

@@ -11,6 +11,10 @@ const DEFAULT_TIMEOUT_MS = 2500;
 const DEFAULT_MODEL_TIMEOUT_MS = 500;
 const DEFAULT_RELATED_LIMIT = 10;
 const DEFAULT_SIMILAR_WORD_THRESHOLD = 0.91;
+// picked with the draft search test set in December 2026: the model scores Welsh text higher than English, related or
+// not, so each language has its own
+const DEFAULT_RELATED_MIN_SCORE_ENGLISH = 0.81;
+const DEFAULT_RELATED_MIN_SCORE_WELSH = 0.8;
 
 // a whole number above zero (leading zeros allowed), or the fallback for anything else, such as '100ms',
 // '-5', '0' or '1.5'
@@ -153,6 +157,8 @@ export const getDefaultConfig = (): AppConfig => {
       modelServiceUrl: process.env.SEARCH_MODEL_SERVICE_URL || '',
       modelTimeoutMs: parsePositiveInt(process.env.SEARCH_MODEL_TIMEOUT_MS, DEFAULT_MODEL_TIMEOUT_MS),
       relatedLimit: parsePositiveInt(process.env.SEARCH_RELATED_LIMIT, DEFAULT_RELATED_LIMIT),
+      relatedMinScoreEnglish: parseFraction(process.env.SEARCH_RELATED_MIN_SCORE_EN, DEFAULT_RELATED_MIN_SCORE_ENGLISH),
+      relatedMinScoreWelsh: parseFraction(process.env.SEARCH_RELATED_MIN_SCORE_CY, DEFAULT_RELATED_MIN_SCORE_WELSH),
       similarWordThreshold: parseFraction(process.env.SEARCH_SIMILAR_WORD_THRESHOLD, DEFAULT_SIMILAR_WORD_THRESHOLD)
     }
   };

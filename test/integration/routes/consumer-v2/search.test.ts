@@ -503,6 +503,9 @@ describe('Consumer V2 — GET /v2/search', () => {
       for (const flag of SEARCH_FLAGS) config.search[flag] = false;
       config.search.meaning = true;
       config.search.modelServiceUrl = 'https://model.test';
+      // the made-up vectors score far below a real model's, so these tests need no minimum score, except where set
+      config.search.relatedMinScoreEnglish = 0;
+      config.search.relatedMinScoreWelsh = 0;
 
       const ds = dbManager.getPublisherDataSource();
       for (const [revisionId, language, vector] of embeddings) {
@@ -581,6 +584,54 @@ describe('Consumer V2 — GET /v2/search', () => {
       } finally {
         config.search.relatedLimit = savedSearchConfig.relatedLimit;
       }
+    });
+
+    describe('with a minimum score', () => {
+      afterEach(() => {
+        config.search.relatedMinScoreEnglish = 0;
+        config.search.relatedMinScoreWelsh = 0;
+      });
+
+      it('leaves out datasets found by meaning alone that score below the minimum', async () => {
+        // for health, dental scores 1, Welsh-only 0.1 and buses 0
+        config.search.relatedMinScoreEnglish = 0.5;
+
+        const body = await search({ keywords: 'teeth' });
+
+        expect(idsOf(body)).toEqual([DS_DENTAL]);
+        expect(body.count).toBe(1);
+        expect(body.confidence).toBe('related');
+      });
+
+      it('keeps a dataset that matches the words, however low it scores by meaning', async () => {
+        config.search.relatedMinScoreEnglish = 0.5;
+
+        const body = await search({ keywords: 'bus' });
+
+        expect(idsOf(body)).toEqual([DS_BUSES, DS_DENTAL]);
+        expect(body.count).toBe(2);
+        expect(body.confidence).toBe('match');
+      });
+
+      it('uses the minimum for the language of the site', async () => {
+        // in Welsh, for health, Welsh-only scores 1 and dental 0
+        config.search.relatedMinScoreEnglish = 0.05;
+        config.search.relatedMinScoreWelsh = 0.5;
+
+        expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([DS_DENTAL, DS_WELSH_ONLY]);
+        expect(idsOf(await search({ keywords: 'dannedd', lang: 'cy' }))).toEqual([DS_WELSH_ONLY]);
+      });
+
+      it('finds nothing, without confidence, when no dataset reaches the minimum', async () => {
+        config.search.relatedMinScoreEnglish = 0.5;
+        searchVector([0, 0, 0.2]);
+
+        const body = await search({ keywords: 'teeth' });
+
+        expect(body.data).toEqual([]);
+        expect(body.count).toBe(0);
+        expect(body.confidence).toBeUndefined();
+      });
     });
 
     it('gives no match details when they are off', async () => {
