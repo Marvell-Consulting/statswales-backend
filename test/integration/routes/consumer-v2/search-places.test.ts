@@ -15,6 +15,7 @@ import { getTestUser, getTestUserGroup } from '../../../helpers/get-test-user';
 import { LookupRow, seedPublishedDataset } from '../../../helpers/seed-published-dataset';
 import BlobStorage from '../../../../src/services/blob-storage';
 import { copyFilterValues } from '../../../../src/services/search-filter-values';
+import { PublishedDatasetRepository } from '../../../../src/repositories/published-dataset';
 
 jest.mock('../../../../src/services/blob-storage');
 BlobStorage.prototype.listFiles = jest.fn().mockReturnValue([]);
@@ -228,6 +229,17 @@ describe('Smart search for a subject in a place', () => {
       expect(idsOf(await search('Annual Population Survey Powys'))).toEqual([DS_POWYS]);
     } finally {
       config.search.places = true;
+    }
+  });
+
+  it('returns the other matches if looking for the place fails, as the place rule is an extra', async () => {
+    const lookup = jest
+      .spyOn(PublishedDatasetRepository, 'placeValueMatches')
+      .mockRejectedValueOnce(new Error('connection lost'));
+    try {
+      expect(idsOf(await search('Annual Population Survey Powys'))).toEqual([DS_POWYS]);
+    } finally {
+      lookup.mockRestore();
     }
   });
 

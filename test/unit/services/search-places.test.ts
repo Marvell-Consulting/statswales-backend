@@ -10,7 +10,7 @@ const found = (keywords: string): { names: string[]; rest: string } | undefined 
 describe('findPlace', () => {
   it.each([
     ['unemployment in Cardiff', 'Cardiff', 'unemployment'],
-    ['Annual Population Survey Powys', 'Powys', 'annual population survey'],
+    ['Annual Population Survey Powys', 'Powys', 'Annual Population Survey'],
     ['newport population', 'Newport', 'population'],
     ['population Wrexham 2024', 'Wrexham', 'population 2024'],
     ['why is unemployment high in Blaenau Gwent', 'Blaenau Gwent', 'why is unemployment high'],
@@ -26,7 +26,7 @@ describe('findPlace', () => {
   });
 
   it.each([
-    ['Arolwg Blynyddol Powys', 'Powys', 'arolwg blynyddol'],
+    ['Arolwg Blynyddol Powys', 'Powys', 'Arolwg Blynyddol'],
     ['diweithdra ym Mhowys', 'Powys', 'diweithdra'],
     ['diweithdra yng Nghaerdydd', 'Caerdydd', 'diweithdra'],
     ['teithio o Gaerdydd', 'Caerdydd', 'teithio'],
@@ -39,6 +39,15 @@ describe('findPlace', () => {
     const result = found(keywords);
     expect(result?.names).toContain(place);
     expect(result?.rest).toBe(rest);
+  });
+
+  it('keeps the rest of the search as typed, so a phrase such as "o\'r" stays one', () => {
+    expect(found("Arolwg Blynyddol o'r Boblogaeth Powys")?.rest).toBe("Arolwg Blynyddol o'r Boblogaeth");
+    expect(found('Cyfrifiad: poblogaeth, Ynys Môn')?.rest).toBe('Cyfrifiad: poblogaeth,');
+  });
+
+  it('finds the place in a search with a lone quote, such as an inch mark, which is not a search in quotes', () => {
+    expect(found('12" Powys rainfall')).toEqual({ names: ['Powys'], rest: '12" rainfall' });
   });
 
   it('gives every name of the place, in English and Welsh, so either can match a filter value', () => {
@@ -58,6 +67,9 @@ describe('findPlace', () => {
     ['general health', 'no place'],
     ['bronglais general hospital', 'a hospital, which is not on the list'],
     ['unemployment -Cardiff', 'a search that leaves a word out'],
+    ['unemployment - Cardiff', 'a search that leaves a word out, with a space after the hyphen'],
+    ['Cardiff Wrexham population', 'two places, as which one the search is about is not clear'],
+    ['population of Wales and Powys', 'two places, one inside the other'],
     ['unemployment or Cardiff', 'a search for either of two words'],
     ['"unemployment in Cardiff"', 'a search in quotes']
   ])('finds nothing in "%s": %s', (keywords) => {

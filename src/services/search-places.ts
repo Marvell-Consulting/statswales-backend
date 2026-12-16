@@ -96,27 +96,50 @@ const PATTERNS: { place: Place; words: string[] }[] = PLACES.flatMap((place) =>
   })
 ).sort((a, b) => b.words.length - a.words.length);
 
-// The place in a search and the rest of it, or undefined if it names no place or is a place alone. A search that uses
-// quotes, leaves a word out ("-Cardiff") or asks for either of two words ("or") is left as it is.
-export const findPlace = (keywords: string): PlaceInSearch | undefined => {
-  if (/["“”]/.test(keywords) || /(^|\s)-\S/.test(keywords)) return undefined;
-  const words = placeText(keywords).split(' ').filter(Boolean);
-  if (words.includes('or')) return undefined;
+// A search's words as typed, with where each starts and ends, and each as placeText gives it
+const WORD = /[\p{L}\p{M}\p{N}]+/gu;
+const wordsOf = (keywords: string): { text: string; start: number; end: number }[] =>
+  [...keywords.matchAll(WORD)].map((match) => ({
+    text: placeText(match[0]),
+    start: match.index,
+    end: match.index + match[0].length
+  }));
 
-  let found: { place: Place; start: number; length: number } | undefined;
+// Words in double quotes, as smart search treats them: a lone quote, such as an inch mark, doesn't count
+const QUOTED = /["“”][^"“”]*[\p{L}\p{N}][^"“”]*["“”]/u;
+// A word left out, as websearch_to_tsquery reads it: "-Cardiff" or "- Cardiff"
+const LEFT_OUT = /(^|\s)-/;
+
+// The place in a search and the rest of it as typed, or undefined if it names no place, names more than one, or is a
+// place alone. A search in quotes, one that leaves a word out ("-Cardiff") and one that asks for either of two words
+// ("or") are left as they are.
+export const findPlace = (keywords: string): PlaceInSearch | undefined => {
+  if (QUOTED.test(keywords) || LEFT_OUT.test(keywords)) return undefined;
+  const words = wordsOf(keywords);
+  if (words.some((word) => word.text === 'or')) return undefined;
+
+  const found: { place: Place; start: number; length: number }[] = [];
   for (const { place, words: pattern } of PATTERNS) {
-    if (found && pattern.length <= found.length) break;
     for (let start = 0; start + pattern.length <= words.length; start++) {
-      if (pattern.every((word, i) => words[start + i] === word)) {
-        found = { place, start, length: pattern.length };
-        break;
+      if (pattern.every((word, i) => words[start + i].text === word)) {
+        found.push({ place, start, length: pattern.length });
       }
     }
   }
-  if (!found) return undefined;
+  if (found.length === 0) return undefined;
 
-  let before = found.start;
-  while (before > 0 && SMALL_WORDS.has(words[before - 1])) before--;
-  const rest = [...words.slice(0, before), ...words.slice(found.start + found.length)];
-  return rest.length > 0 ? { place: found.place, rest: rest.join(' ') } : undefined;
+  // the longest, then the first, so "Cardiff and Vale" is the health board and not Cardiff; any other place that
+  // doesn't overlap it means the search names two
+  const [place] = found.sort((a, b) => b.length - a.length || a.start - b.start);
+  const overlaps = (other: { start: number; length: number }): boolean =>
+    other.start < place.start + place.length && place.start < other.start + other.length;
+  if (found.some((other) => !overlaps(other))) return undefined;
+
+  let before = place.start;
+  while (before > 0 && SMALL_WORDS.has(words[before - 1].text)) before--;
+  const last = place.start + place.length - 1;
+  const rest = `${keywords.slice(0, words[before].start)} ${keywords.slice(words[last].end)}`
+    .replace(/\s+/g, ' ')
+    .trim();
+  return wordsOf(rest).length > 0 ? { place: place.place, rest } : undefined;
 };

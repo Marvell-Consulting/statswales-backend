@@ -8,7 +8,7 @@ import { logger } from '../utils/logger';
 import { modelServiceConfigured } from './model-service';
 import { addMatchedWords } from './search-match-details';
 import { searchByMeaning } from './search-meaning';
-import { findPlace, placeText } from './search-places';
+import { findPlace } from './search-places';
 import { addSimilarWords } from './search-word-vectors';
 import { Correction, correctSpelling } from './spelling';
 import { welshWordFormsQuery } from './welsh-word-forms';
@@ -59,7 +59,8 @@ const noPlaceMatches = { ids: [] as string[], values: [] as FilterValueMatch[] }
 
 // With the place rule on, the datasets without all the search's words that have the rest of them and the place it
 // names as a whole filter value, in the order the rest ranks them, and the place's values for these datasets and for
-// those that have all the words. A place alone, such as "Powys", is left to the search as it is.
+// those that have all the words. A place alone, such as "Powys", is left to the search as it is. The place rule is an
+// extra, so if it fails, it is logged and the search returns its other matches.
 const findPlaceMatches = async (
   locale: Locale,
   keywords: string,
@@ -69,13 +70,18 @@ const findPlaceMatches = async (
   const found = findPlace(keywords);
   if (!found) return noPlaceMatches;
 
-  const values = await PublishedDatasetRepository.placeValueMatches(locale, found.place.names.map(placeText));
-  if (values.length === 0) return noPlaceMatches;
-  const withPlace = new Set(values.map((value) => value.id));
-  const rest = await (await keywordSearch(locale, found.rest)).rank();
-  const ids = rest.filter((id) => withPlace.has(id) && !words.has(id));
-  const shown = new Set([...words, ...ids]);
-  return { ids, values: values.filter((value) => shown.has(value.id)) };
+  try {
+    const values = await PublishedDatasetRepository.placeValueMatches(locale, found.place.names);
+    if (values.length === 0) return noPlaceMatches;
+    const withPlace = new Set(values.map((value) => value.id));
+    const rest = await (await keywordSearch(locale, found.rest)).rank();
+    const ids = rest.filter((id) => withPlace.has(id) && !words.has(id));
+    const shown = new Set([...words, ...ids]);
+    return { ids, values: values.filter((value) => shown.has(value.id)) };
+  } catch (err) {
+    logger.error(err, 'smart search: place matching failed, returning the other matches');
+    return noPlaceMatches;
+  }
 };
 
 const findMatches =
