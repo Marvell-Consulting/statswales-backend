@@ -18,6 +18,8 @@ const SIMILAR_WORDS_PER_RESULT = 2;
 const EMBED_BATCH = 100;
 const WORDS_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_FAILURES_IN_A_ROW = 3;
+// The word the backfill embeds to learn the model's name and the length of its vectors
+const LENGTH_CHECK_WORD = 'statistics';
 
 // Common Welsh words of 3 or more letters that say nothing about a dataset. English stop words are Postgres's own.
 const WELSH_STOP_WORDS = new Set([
@@ -107,13 +109,15 @@ const vocabulary = async (
   ]);
 };
 
-// Embeds the given words that have no vector from the model, in batches, and stores them. Returns how many it embedded
-// and how many it could not, stopping after maxFailuresInARow failed batches, as the model service is then probably
-// down.
+// Embeds the given words that have no vector from the model, in batches, and stores them. Given the length of the
+// model's vectors, it also embeds again the words whose vector has another length, as the model changed size under the
+// same name. Returns how many it embedded and how many it could not, stopping after maxFailuresInARow failed batches,
+// as the model service is then probably down.
 const embedMissing = async (
   model: string,
   words: Vocabulary,
-  maxFailuresInARow = DEFAULT_MAX_FAILURES_IN_A_ROW
+  maxFailuresInARow = DEFAULT_MAX_FAILURES_IN_A_ROW,
+  length?: number
 ): Promise<{ embedded: number; failed: number }> => {
   const ds = dbManager.getPublisherDataSource();
   let embedded = 0;
@@ -124,11 +128,11 @@ const embedMissing = async (
     const all = [...(words.get(language) ?? [])];
     const existing = new Set(
       (
-        (await ds.query('SELECT word FROM search_word_vector WHERE language = $1 AND model = $2 AND word = ANY($3)', [
-          language,
-          model,
-          all
-        ])) as { word: string }[]
+        (await ds.query(
+          `SELECT word FROM search_word_vector
+            WHERE language = $1 AND model = $2 AND word = ANY($3) AND ($4::int IS NULL OR array_length(vector, 1) = $4)`,
+          [language, model, all, length ?? null]
+        )) as { word: string }[]
       ).map((r) => r.word)
     );
     const missing = all.filter((word) => !existing.has(word));
@@ -144,11 +148,13 @@ const embedMissing = async (
         if (result.model !== model) throw new Error(`the model service changed model to ${result.model}`);
         const values = batch.map((_, j) => `($1, $${j * 2 + 3}, $2, $${j * 2 + 4}::real[])`).join(', ');
         // another process, such as an approval during the backfill, may have stored some of these words meanwhile,
-        // so only the rows stored here are counted
+        // so only the rows stored or replaced here are counted. A stored vector is replaced only if its length differs.
         const [{ stored }] = (await ds.query(
           `WITH inserted AS (
-             INSERT INTO search_word_vector (language, word, model, vector) VALUES ${values}
-             ON CONFLICT DO NOTHING RETURNING 1)
+             INSERT INTO search_word_vector AS v (language, word, model, vector) VALUES ${values}
+             ON CONFLICT (language, word, model) DO UPDATE SET vector = EXCLUDED.vector
+              WHERE array_length(v.vector, 1) <> array_length(EXCLUDED.vector, 1)
+             RETURNING 1)
            SELECT count(*)::int AS stored FROM inserted`,
           [language, model, ...batch.flatMap((word, j) => [word, Array.from(result.vectors[j])])]
         )) as { stored: number }[];
@@ -189,19 +195,21 @@ export interface WordVectorsBackfillResult {
 }
 
 // Brings search_word_vector up to date with the text of the revisions the site shows or will show, and the model the
-// model service is running. It embeds each word with no vector from that model, then removes the vectors of words no
-// revision uses, and, if every word now has one, those of any other model. It skips words that are up to date, so it is
-// safe to run again.
+// model service is running. It embeds each word with no vector from that model, or with one of another length, then
+// removes the vectors of words no revision uses, and, if every word now has one, those of any other model. It skips
+// words that are up to date, so it is safe to run again.
 export const backfillWordVectors = async ({
   maxFailuresInARow = DEFAULT_MAX_FAILURES_IN_A_ROW
 } = {}): Promise<WordVectorsBackfillResult> => {
-  const model = await modelName(WORDS_TIMEOUT_MS);
+  const check = await embed('document', [LENGTH_CHECK_WORD], WORDS_TIMEOUT_MS);
+  const model = check.model;
+  const length = check.vectors[0].length;
   const ds = dbManager.getPublisherDataSource();
   const words = await shownWords();
   const total = LANGUAGES.reduce((sum, language) => sum + (words.get(language)?.size ?? 0), 0);
   logger.info(`search word vectors backfill: ${total} words need vectors from ${model}`);
 
-  const { embedded, failed } = await embedMissing(model, words, maxFailuresInARow);
+  const { embedded, failed } = await embedMissing(model, words, maxFailuresInARow, length);
 
   // the words are read again, so the vectors of a revision approved during the run are kept
   const current = await shownWords();

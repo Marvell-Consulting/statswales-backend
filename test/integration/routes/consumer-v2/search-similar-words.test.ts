@@ -210,8 +210,24 @@ describe('Smart search similar words', () => {
 
       const result = await backfillWordVectors();
 
-      expect(documentCalls()).toEqual([]);
+      // the one call is the check of the length of the model's vectors
+      expect(documentCalls()).toHaveLength(1);
+      expect(documentCalls()[0]).toHaveLength(1);
       expect(result.embedded).toBe(0);
+    });
+
+    it("replaces a word's vector when the model gives vectors of a different length under the same name", async () => {
+      await backfillWordVectors();
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query("UPDATE search_word_vector SET vector = '{1,0}' WHERE language = 'en-GB' AND word = 'teeth'");
+
+      const result = await backfillWordVectors();
+
+      const [{ length }] = (await ds.query(
+        "SELECT array_length(vector, 1) AS length FROM search_word_vector WHERE language = 'en-GB' AND word = 'teeth'"
+      )) as { length: number }[];
+      expect(length).toBe(3);
+      expect(result.embedded).toBe(1);
     });
 
     it('removes the vectors of words no revision uses, and those of another model', async () => {
