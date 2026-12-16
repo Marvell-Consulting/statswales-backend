@@ -9,7 +9,8 @@ const FLAG_ENV_VARS = {
   languageNotice: 'SEARCH_LANGUAGE_NOTICE',
   filterValues: 'SEARCH_FILTER_VALUES',
   meaning: 'SEARCH_MEANING',
-  matchDetails: 'SEARCH_MATCH_DETAILS'
+  matchDetails: 'SEARCH_MATCH_DETAILS',
+  places: 'SEARCH_PLACES'
 } as const;
 
 describe('search config', () => {

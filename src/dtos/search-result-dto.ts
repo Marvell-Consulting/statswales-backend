@@ -11,12 +11,14 @@ export interface SearchResultDTO {
   last_updated_at?: string;
   archived_at?: string;
   // smart search with match details on: whether the result matches the search's words, has a filter value that does,
-  // or was found by meaning alone
+  // or was found by meaning alone. With the place rule on, a result for a search that names a place, such as
+  // "unemployment in Cardiff", also matches its words when it has the rest of them and the place as a filter value,
+  // which filter_matches gives
   found_by?: 'words' | 'filter' | 'meaning';
   // smart search with match details on: the highlighted words, each with the search word it is a form of
   matched_words?: MatchedWord[];
   // smart search with match details and filter values on, unless the search is in quotes: up to 2 of the result's
-  // filter values that have all the search's words, the best first
+  // filter values that are the place the search names or have all the search's words, the place first
   filter_matches?: FilterMatch[];
   // smart search with match details and search by meaning on: for a result found by meaning alone, up to 2 words of
   // its title and summary closest in meaning to a search word, best first

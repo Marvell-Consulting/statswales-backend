@@ -449,6 +449,32 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
     return filterValueMatches(locale, simpleTsqueryQuery(tsquery));
   },
 
+  // The filter values that are one of the given place names as a whole, so "Powys" matches "Powys" but not "Powys
+  // Teaching Health Board". Values and names are compared the same way: lower case, without accents, and with any run
+  // of punctuation or spaces as one space.
+  async placeValueMatches(locale: Locale, names: string[]): Promise<FilterValueMatch[]> {
+    if (names.length === 0) return [];
+    const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
+    const comparable = (text: string): string =>
+      `btrim(regexp_replace(lower(unaccent(${text})), '[^[:alnum:]]+', ' ', 'g'))`;
+    return getBaseSearchQuery(lang)
+      .innerJoin('search_filter_value', 'sfv', 'sfv.revision_id = pr.revision_id AND sfv.language = :lang')
+      .andWhere(
+        `${comparable('sfv.description')} IN (SELECT ${comparable('name')} FROM unnest(CAST(:placeNames AS text[])) AS name)`,
+        { placeNames: names }
+      )
+      .select([
+        'd.id AS id',
+        'sfv.dimension_name AS dimension',
+        'sfv.fact_table_column AS column',
+        'sfv.reference AS reference',
+        'sfv.description AS value'
+      ])
+      .orderBy('d.first_published_at', 'DESC')
+      .addOrderBy('sfv.dimension_name')
+      .getRawMany();
+  },
+
   // The embeddings from the given model of the revision each dataset the site shows, in the given language
   async searchEmbeddings(
     locale: Locale,

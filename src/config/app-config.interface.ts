@@ -128,6 +128,9 @@ export interface AppConfig {
     meaning: boolean;
     // each result says how it was found, and the counts of matches and related datasets are given separately
     matchDetails: boolean;
+    // a search for a subject in a place, such as "unemployment in Cardiff", also matches the datasets with the subject
+    // in their title or summary and the place as a filter value (needs filterValues)
+    places: boolean;
     modelServiceUrl: string;
     modelTimeoutMs: number;
     // the most datasets found by meaning alone that a search returns, after the datasets that match its words
