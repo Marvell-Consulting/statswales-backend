@@ -34,6 +34,15 @@ describe('addMatchedWords', () => {
     expect(found.matched_words).toEqual([{ word: '2019', searched: '2019' }]);
   });
 
+  it('ties a mutated Welsh form to a searched base word that the word list does not give as a form of itself', async () => {
+    // "cymreig" has no "cymreig -> cymreig" row in the word list, only its forms, such as "gymreig -> cymreig"
+    jest.mocked(consumerDataSource.query).mockResolvedValue([{ form: 'gymreig', base: 'cymreig' }]);
+
+    const [found] = await addMatchedWords(Locale.WelshGb, 'cymreig', [result('Data <mark>gymreig</mark>')]);
+
+    expect(found.matched_words).toEqual([{ word: 'gymreig', searched: 'cymreig' }]);
+  });
+
   it('gives each highlighted word as its own search word, and logs, when the word forms cannot be looked up', async () => {
     jest.mocked(consumerDataSource.query).mockRejectedValue(new Error('database unavailable'));
 
