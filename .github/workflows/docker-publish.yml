@@ -45,7 +45,8 @@ jobs:
       id-token: write
       security-events: write
     env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      # 'true' only when both Docker Hub secrets are set, so the sign-in is skipped rather than failing without them
+      DOCKERHUB_SIGN_IN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
 
     steps:
       # A manual run publishes and signs the image like a push to main does, so only allow it on main, otherwise anyone
@@ -88,10 +89,10 @@ jobs:
       # and forks, which then pull anonymously.
       # https://github.com/docker/login-action
       - name: Log into Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
+        if: env.DOCKERHUB_SIGN_IN == 'true'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
-          username: ${{ env.DOCKERHUB_USERNAME }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Set up BuildKit Docker container builder to be able to build
