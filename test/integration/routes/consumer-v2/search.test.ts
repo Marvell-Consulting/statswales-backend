@@ -507,8 +507,8 @@ describe('Consumer V2 — GET /v2/search', () => {
       // where set
       config.search.relatedMinScoreEnglish = 0;
       config.search.relatedMinScoreWelsh = 0;
-      config.search.relatedMinMarginEnglish = -Infinity;
-      config.search.relatedMinMarginWelsh = -Infinity;
+      config.search.relatedMinMarginEnglish = 0;
+      config.search.relatedMinMarginWelsh = 0;
 
       const ds = dbManager.getPublisherDataSource();
       for (const [revisionId, language, vector] of embeddings) {
@@ -641,8 +641,8 @@ describe('Consumer V2 — GET /v2/search', () => {
       afterEach(() => {
         config.search.relatedMinScoreEnglish = 0;
         config.search.relatedMinScoreWelsh = 0;
-        config.search.relatedMinMarginEnglish = -Infinity;
-        config.search.relatedMinMarginWelsh = -Infinity;
+        config.search.relatedMinMarginEnglish = 0;
+        config.search.relatedMinMarginWelsh = 0;
       });
 
       it('leaves out datasets found by meaning alone that score less than the margin above the median', async () => {
@@ -697,6 +697,13 @@ describe('Consumer V2 — GET /v2/search', () => {
             );
           }
         }
+      });
+
+      it('leaves the margin out when it is 0', async () => {
+        // for health, dental scores 1, Welsh-only 0.1 and buses 0, so buses is below the median of 0.1
+        config.search.relatedMinMarginEnglish = 0;
+
+        expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([DS_DENTAL, DS_WELSH_ONLY, DS_BUSES]);
       });
 
       it('uses the margin for the language of the site', async () => {

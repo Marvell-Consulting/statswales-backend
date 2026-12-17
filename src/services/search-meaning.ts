@@ -119,14 +119,14 @@ export const searchByMeaning = async (locale: Locale, text: string): Promise<{ m
     scores[i] = score;
   }
   // the model scores some searches high against every dataset, Welsh ones especially, so a dataset must also stand
-  // out from the median, if there are enough datasets to have a middle
+  // out from the median, if there are enough datasets to have a middle. A margin of 0 turns this off
   const english = lang === Locale.EnglishGb;
   let minScore = english ? config.search.relatedMinScoreEnglish : config.search.relatedMinScoreWelsh;
-  if (scores.length >= MIN_DATASETS_FOR_MARGIN) {
+  const margin = english ? config.search.relatedMinMarginEnglish : config.search.relatedMinMarginWelsh;
+  if (margin > 0 && scores.length >= MIN_DATASETS_FOR_MARGIN) {
     const sorted = Float32Array.from(scores).sort();
     const mid = Math.floor(sorted.length / 2);
     const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-    const margin = english ? config.search.relatedMinMarginEnglish : config.search.relatedMinMarginWelsh;
     minScore = Math.max(minScore, median + margin);
   }
   const best = [...scores.keys()]

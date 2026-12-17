@@ -140,7 +140,7 @@ export interface AppConfig {
     relatedMinScoreEnglish: number;
     relatedMinScoreWelsh: number;
     // how far, from 0 to 1, a dataset found by meaning must also score above the search's median score over every
-    // dataset, on the English and the Welsh site
+    // dataset, on the English and the Welsh site. 0 turns it off
     relatedMinMarginEnglish: number;
     relatedMinMarginWelsh: number;
     // how close in meaning, from 0 to 1, a word in a related dataset's text must be to a search word to be shown as
