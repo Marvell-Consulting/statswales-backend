@@ -503,9 +503,9 @@ describe('Consumer V2 — GET /v2/search', () => {
       for (const flag of SEARCH_FLAGS) config.search[flag] = false;
       config.search.meaning = true;
       config.search.modelServiceUrl = 'https://model.test';
-      // the made-up vectors score far below a real model's, so these tests need no minimum score, except where set
-      config.search.relatedMinScoreEnglish = 0;
-      config.search.relatedMinScoreWelsh = 0;
+      // these tests keep every dataset found by meaning, however little it stands out, except where set
+      config.search.relatedMinMarginEnglish = -Infinity;
+      config.search.relatedMinMarginWelsh = -Infinity;
 
       const ds = dbManager.getPublisherDataSource();
       for (const [revisionId, language, vector] of embeddings) {
@@ -586,15 +586,15 @@ describe('Consumer V2 — GET /v2/search', () => {
       }
     });
 
-    describe('with a minimum score', () => {
+    describe('with a minimum margin above the median', () => {
       afterEach(() => {
-        config.search.relatedMinScoreEnglish = 0;
-        config.search.relatedMinScoreWelsh = 0;
+        config.search.relatedMinMarginEnglish = -Infinity;
+        config.search.relatedMinMarginWelsh = -Infinity;
       });
 
-      it('leaves out datasets found by meaning alone that score below the minimum', async () => {
-        // for health, dental scores 1, Welsh-only 0.1 and buses 0
-        config.search.relatedMinScoreEnglish = 0.5;
+      it('leaves out datasets found by meaning alone that score less than the margin above the median', async () => {
+        // for health, dental scores 1, Welsh-only 0.1 and buses 0, so the median is 0.1
+        config.search.relatedMinMarginEnglish = 0.5;
 
         const body = await search({ keywords: 'teeth' });
 
@@ -603,8 +603,16 @@ describe('Consumer V2 — GET /v2/search', () => {
         expect(body.confidence).toBe('related');
       });
 
+      it('keeps only the datasets that stand out when the search scores every dataset high', async () => {
+        // dental scores 1, Welsh-only 0.85 and buses 0.8, so the median is 0.85
+        config.search.relatedMinMarginEnglish = 0.1;
+        searchVector([1, 0.8, 0.75]);
+
+        expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([DS_DENTAL]);
+      });
+
       it('keeps a dataset that matches the words, however low it scores by meaning', async () => {
-        config.search.relatedMinScoreEnglish = 0.5;
+        config.search.relatedMinMarginEnglish = 0.5;
 
         const body = await search({ keywords: 'bus' });
 
@@ -613,17 +621,18 @@ describe('Consumer V2 — GET /v2/search', () => {
         expect(body.confidence).toBe('match');
       });
 
-      it('uses the minimum for the language of the site', async () => {
-        // in Welsh, for health, Welsh-only scores 1 and dental 0
-        config.search.relatedMinScoreEnglish = 0.05;
-        config.search.relatedMinScoreWelsh = 0.5;
+      it('uses the margin for the language of the site', async () => {
+        // in English, for health, dental is 0.9 above the median; in Welsh, Welsh-only is 0.5 above it
+        config.search.relatedMinMarginEnglish = 0.95;
+        config.search.relatedMinMarginWelsh = 0.4;
 
-        expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([DS_DENTAL, DS_WELSH_ONLY]);
+        expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([]);
         expect(idsOf(await search({ keywords: 'dannedd', lang: 'cy' }))).toEqual([DS_WELSH_ONLY]);
       });
 
-      it('finds nothing, without confidence, when no dataset reaches the minimum', async () => {
-        config.search.relatedMinScoreEnglish = 0.5;
+      it('finds nothing, without confidence, when no dataset stands out by the margin', async () => {
+        // dental and buses score 0 and Welsh-only 0.2, so the median is 0
+        config.search.relatedMinMarginEnglish = 0.5;
         searchVector([0, 0, 0.2]);
 
         const body = await search({ keywords: 'teeth' });

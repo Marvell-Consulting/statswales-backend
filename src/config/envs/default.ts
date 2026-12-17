@@ -11,10 +11,10 @@ const DEFAULT_TIMEOUT_MS = 2500;
 const DEFAULT_MODEL_TIMEOUT_MS = 500;
 const DEFAULT_RELATED_LIMIT = 10;
 const DEFAULT_SIMILAR_WORD_THRESHOLD = 0.91;
-// picked with the draft search test set in December 2026: the model scores Welsh text higher than English, related or
-// not, so each language has its own
-const DEFAULT_RELATED_MIN_SCORE_ENGLISH = 0.81;
-const DEFAULT_RELATED_MIN_SCORE_WELSH = 0.8;
+// picked with the draft search test set in December 2026. The model scores some searches high against every dataset,
+// Welsh ones especially, so a dataset must stand out from the rest rather than reach a fixed score
+const DEFAULT_RELATED_MIN_MARGIN_ENGLISH = 0.05;
+const DEFAULT_RELATED_MIN_MARGIN_WELSH = 0.03;
 
 // a whole number above zero (leading zeros allowed), or the fallback for anything else, such as '100ms',
 // '-5', '0' or '1.5'
@@ -157,8 +157,11 @@ export const getDefaultConfig = (): AppConfig => {
       modelServiceUrl: process.env.SEARCH_MODEL_SERVICE_URL || '',
       modelTimeoutMs: parsePositiveInt(process.env.SEARCH_MODEL_TIMEOUT_MS, DEFAULT_MODEL_TIMEOUT_MS),
       relatedLimit: parsePositiveInt(process.env.SEARCH_RELATED_LIMIT, DEFAULT_RELATED_LIMIT),
-      relatedMinScoreEnglish: parseFraction(process.env.SEARCH_RELATED_MIN_SCORE_EN, DEFAULT_RELATED_MIN_SCORE_ENGLISH),
-      relatedMinScoreWelsh: parseFraction(process.env.SEARCH_RELATED_MIN_SCORE_CY, DEFAULT_RELATED_MIN_SCORE_WELSH),
+      relatedMinMarginEnglish: parseFraction(
+        process.env.SEARCH_RELATED_MIN_MARGIN_EN,
+        DEFAULT_RELATED_MIN_MARGIN_ENGLISH
+      ),
+      relatedMinMarginWelsh: parseFraction(process.env.SEARCH_RELATED_MIN_MARGIN_CY, DEFAULT_RELATED_MIN_MARGIN_WELSH),
       similarWordThreshold: parseFraction(process.env.SEARCH_SIMILAR_WORD_THRESHOLD, DEFAULT_SIMILAR_WORD_THRESHOLD)
     }
   };

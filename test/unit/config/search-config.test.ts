@@ -78,23 +78,25 @@ describe('search config', () => {
     delete process.env.SEARCH_SIMILAR_WORD_THRESHOLD;
   });
 
-  it('needs a score of 0.81 in English and 0.80 in Welsh for a dataset found by meaning alone, unless set', () => {
-    delete process.env.SEARCH_RELATED_MIN_SCORE_EN;
-    delete process.env.SEARCH_RELATED_MIN_SCORE_CY;
-    expect(getDefaultConfig().search.relatedMinScoreEnglish).toBe(0.81);
-    expect(getDefaultConfig().search.relatedMinScoreWelsh).toBe(0.8);
+  it('needs a dataset found by meaning alone to score 0.05 above the median in English and 0.03 in Welsh, unless set', () => {
+    delete process.env.SEARCH_RELATED_MIN_MARGIN_EN;
+    delete process.env.SEARCH_RELATED_MIN_MARGIN_CY;
+    expect(getDefaultConfig().search.relatedMinMarginEnglish).toBe(0.05);
+    expect(getDefaultConfig().search.relatedMinMarginWelsh).toBe(0.03);
 
-    process.env.SEARCH_RELATED_MIN_SCORE_EN = '0.83';
-    process.env.SEARCH_RELATED_MIN_SCORE_CY = '0.88';
-    expect(getDefaultConfig().search.relatedMinScoreEnglish).toBe(0.83);
-    expect(getDefaultConfig().search.relatedMinScoreWelsh).toBe(0.88);
+    process.env.SEARCH_RELATED_MIN_MARGIN_EN = '0.06';
+    process.env.SEARCH_RELATED_MIN_MARGIN_CY = '0.04';
+    expect(getDefaultConfig().search.relatedMinMarginEnglish).toBe(0.06);
+    expect(getDefaultConfig().search.relatedMinMarginWelsh).toBe(0.04);
 
     for (const value of ['1.5', '-0.2', 'high', '']) {
-      process.env.SEARCH_RELATED_MIN_SCORE_EN = value;
-      process.env.SEARCH_RELATED_MIN_SCORE_CY = value;
-      expect(getDefaultConfig().search.relatedMinScoreEnglish).toBe(0.81);
-      expect(getDefaultConfig().search.relatedMinScoreWelsh).toBe(0.8);
+      process.env.SEARCH_RELATED_MIN_MARGIN_EN = value;
+      process.env.SEARCH_RELATED_MIN_MARGIN_CY = value;
+      expect(getDefaultConfig().search.relatedMinMarginEnglish).toBe(0.05);
+      expect(getDefaultConfig().search.relatedMinMarginWelsh).toBe(0.03);
     }
+    delete process.env.SEARCH_RELATED_MIN_MARGIN_EN;
+    delete process.env.SEARCH_RELATED_MIN_MARGIN_CY;
   });
 
   it('keeps at most 10 datasets found by meaning unless SEARCH_RELATED_LIMIT says otherwise', () => {

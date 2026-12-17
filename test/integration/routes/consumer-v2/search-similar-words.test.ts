@@ -162,8 +162,8 @@ describe('Smart search similar words', () => {
     config.search.meaning = true;
     config.search.matchDetails = true;
     config.search.modelServiceUrl = 'https://model.test';
-    // the made-up vectors score far below a real model's, so these tests need no minimum score
-    config.search.relatedMinScoreEnglish = 0;
+    // these tests keep every dataset found by meaning, however little it stands out
+    config.search.relatedMinMarginEnglish = -Infinity;
 
     const ds = dbManager.getPublisherDataSource();
     for (const [revisionId, vector] of [
