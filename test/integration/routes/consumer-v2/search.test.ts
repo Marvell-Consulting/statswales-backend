@@ -503,7 +503,10 @@ describe('Consumer V2 — GET /v2/search', () => {
       for (const flag of SEARCH_FLAGS) config.search[flag] = false;
       config.search.meaning = true;
       config.search.modelServiceUrl = 'https://model.test';
-      // these tests keep every dataset found by meaning, however little it stands out, except where set
+      // the made-up vectors score far below a real model's, so these tests need no minimum score or margin, except
+      // where set
+      config.search.relatedMinScoreEnglish = 0;
+      config.search.relatedMinScoreWelsh = 0;
       config.search.relatedMinMarginEnglish = -Infinity;
       config.search.relatedMinMarginWelsh = -Infinity;
 
@@ -586,8 +589,58 @@ describe('Consumer V2 — GET /v2/search', () => {
       }
     });
 
+    describe('with a minimum score', () => {
+      afterEach(() => {
+        config.search.relatedMinScoreEnglish = 0;
+        config.search.relatedMinScoreWelsh = 0;
+      });
+
+      it('leaves out datasets found by meaning alone that score below the minimum', async () => {
+        // for health, dental scores 1, Welsh-only 0.1 and buses 0
+        config.search.relatedMinScoreEnglish = 0.5;
+
+        const body = await search({ keywords: 'teeth' });
+
+        expect(idsOf(body)).toEqual([DS_DENTAL]);
+        expect(body.count).toBe(1);
+        expect(body.confidence).toBe('related');
+      });
+
+      it('keeps a dataset that matches the words, however low it scores by meaning', async () => {
+        config.search.relatedMinScoreEnglish = 0.5;
+
+        const body = await search({ keywords: 'bus' });
+
+        expect(idsOf(body)).toEqual([DS_BUSES, DS_DENTAL]);
+        expect(body.count).toBe(2);
+        expect(body.confidence).toBe('match');
+      });
+
+      it('uses the minimum for the language of the site', async () => {
+        // in Welsh, for health, Welsh-only scores 1 and dental 0
+        config.search.relatedMinScoreEnglish = 0.05;
+        config.search.relatedMinScoreWelsh = 0.5;
+
+        expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([DS_DENTAL, DS_WELSH_ONLY]);
+        expect(idsOf(await search({ keywords: 'dannedd', lang: 'cy' }))).toEqual([DS_WELSH_ONLY]);
+      });
+
+      it('finds nothing, without confidence, when no dataset reaches the minimum', async () => {
+        config.search.relatedMinScoreEnglish = 0.5;
+        searchVector([0, 0, 0.2]);
+
+        const body = await search({ keywords: 'teeth' });
+
+        expect(body.data).toEqual([]);
+        expect(body.count).toBe(0);
+        expect(body.confidence).toBeUndefined();
+      });
+    });
+
     describe('with a minimum margin above the median', () => {
       afterEach(() => {
+        config.search.relatedMinScoreEnglish = 0;
+        config.search.relatedMinScoreWelsh = 0;
         config.search.relatedMinMarginEnglish = -Infinity;
         config.search.relatedMinMarginWelsh = -Infinity;
       });
@@ -611,35 +664,58 @@ describe('Consumer V2 — GET /v2/search', () => {
         expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([DS_DENTAL]);
       });
 
-      it('keeps a dataset that matches the words, however low it scores by meaning', async () => {
-        config.search.relatedMinMarginEnglish = 0.5;
+      it('needs both the minimum score and the margin', async () => {
+        // dental scores 0.6, Welsh-only 0.36 and buses 0, so the median is 0.36
+        searchVector([0.6, 0, 0.3]);
+        config.search.relatedMinScoreEnglish = 0.3;
+        config.search.relatedMinMarginEnglish = 0.2;
 
-        const body = await search({ keywords: 'bus' });
+        // Welsh-only reaches the minimum score but doesn't stand out by the margin
+        expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([DS_DENTAL]);
 
-        expect(idsOf(body)).toEqual([DS_BUSES, DS_DENTAL]);
-        expect(body.count).toBe(2);
-        expect(body.confidence).toBe('match');
+        // dental stands out by the margin but doesn't reach the minimum score
+        config.search.relatedMinScoreEnglish = 0.7;
+        expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([]);
+      });
+
+      it('leaves the margin out when fewer than 3 datasets have embeddings, as there is no middle to stand out from', async () => {
+        // only dental has an English embedding, so its score is the median
+        const ds = dbManager.getPublisherDataSource();
+        await ds.query(`DELETE FROM search_embedding WHERE revision_id = ANY($1) AND language = 'en-GB'`, [
+          [REV_BUSES, REV_WELSH_ONLY]
+        ]);
+        try {
+          config.search.relatedMinMarginEnglish = 0.5;
+
+          expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([DS_DENTAL]);
+        } finally {
+          for (const [revisionId, language, vector] of embeddings) {
+            if (language !== 'en-GB' || ![REV_BUSES, REV_WELSH_ONLY].includes(revisionId)) continue;
+            await ds.query(
+              `INSERT INTO search_embedding (revision_id, language, model, text_hash, vector) VALUES ($1, $2, 'model-a', 'h', $3)`,
+              [revisionId, language, vector]
+            );
+          }
+        }
       });
 
       it('uses the margin for the language of the site', async () => {
-        // in English, for health, dental is 0.9 above the median; in Welsh, Welsh-only is 0.5 above it
-        config.search.relatedMinMarginEnglish = 0.95;
-        config.search.relatedMinMarginWelsh = 0.4;
+        // a third Welsh embedding, so the margin applies in Welsh too
+        const ds = dbManager.getPublisherDataSource();
+        await ds.query(
+          `INSERT INTO search_embedding (revision_id, language, model, text_hash, vector) VALUES ($1, 'cy-GB', 'model-a', 'h', $2)`,
+          [REV_BUSES, [0.5, 0, 0]]
+        );
+        try {
+          // in English, for health, dental is 0.9 above the median; in Welsh, Welsh-only is 0.5 above it
+          config.search.relatedMinMarginEnglish = 0.95;
+          config.search.relatedMinMarginWelsh = 0.4;
 
-        expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([]);
-        expect(idsOf(await search({ keywords: 'dannedd', lang: 'cy' }))).toEqual([DS_WELSH_ONLY]);
-      });
-
-      it('finds nothing, without confidence, when no dataset stands out by the margin', async () => {
-        // dental and buses score 0 and Welsh-only 0.2, so the median is 0
-        config.search.relatedMinMarginEnglish = 0.5;
-        searchVector([0, 0, 0.2]);
-
-        const body = await search({ keywords: 'teeth' });
-
-        expect(body.data).toEqual([]);
-        expect(body.count).toBe(0);
-        expect(body.confidence).toBeUndefined();
+          expect(idsOf(await search({ keywords: 'teeth' }))).toEqual([]);
+          expect(idsOf(await search({ keywords: 'dannedd', lang: 'cy' }))).toEqual([DS_WELSH_ONLY]);
+        } finally {
+          await ds.query(`DELETE FROM search_embedding WHERE revision_id = $1 AND language = 'cy-GB'`, [REV_BUSES]);
+        }
       });
     });
 

@@ -12,6 +12,9 @@ import { embed } from './model-service';
 // How many datasets a search by meaning returns: the model's best
 export const MEANING_RESULTS = 50;
 
+// With fewer datasets than this, the median is too close to each one's own score for any to stand out from it
+const MIN_DATASETS_FOR_MARGIN = 3;
+
 // How long each replica keeps the embeddings before loading them again, so newly published datasets are found by
 // meaning within a minute or two. Each search checks its best are still shown, so a removed one is never found.
 const RELOAD_AFTER_MS = 90_000;
@@ -92,9 +95,9 @@ const embeddingsFor = async (lang: Locale, model: string): Promise<Embeddings> =
 };
 
 // The ids of the datasets whose title and summary are closest in meaning to the search, best first, at most
-// MEANING_RESULTS, and the model that compared them. A dataset must score at least the margin for the site's language
-// above the search's median score over every dataset, so a search that nothing fits finds nothing rather than the
-// least bad. Throws if the model service fails.
+// MEANING_RESULTS, and the model that compared them. A dataset must score at least the minimum for the site's
+// language, and at least the margin for it above the search's median score over every dataset, so a search that
+// nothing fits finds nothing rather than the least bad. Throws if the model service fails.
 export const searchByMeaning = async (locale: Locale, text: string): Promise<{ model: string; ids: string[] }> => {
   const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
   const {
@@ -115,13 +118,17 @@ export const searchByMeaning = async (locale: Locale, text: string): Promise<{ m
     for (let d = 0; d < dims; d++) score += query[d] * vectors[offset + d];
     scores[i] = score;
   }
-  // The model scores some searches high against every dataset, Welsh ones especially, so measure from the median
-  const sorted = Float32Array.from(scores).sort();
-  const mid = Math.floor(sorted.length / 2);
-  const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-  const margin =
-    lang === Locale.EnglishGb ? config.search.relatedMinMarginEnglish : config.search.relatedMinMarginWelsh;
-  const minScore = median + margin;
+  // the model scores some searches high against every dataset, Welsh ones especially, so a dataset must also stand
+  // out from the median, if there are enough datasets to have a middle
+  const english = lang === Locale.EnglishGb;
+  let minScore = english ? config.search.relatedMinScoreEnglish : config.search.relatedMinScoreWelsh;
+  if (scores.length >= MIN_DATASETS_FOR_MARGIN) {
+    const sorted = Float32Array.from(scores).sort();
+    const mid = Math.floor(sorted.length / 2);
+    const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    const margin = english ? config.search.relatedMinMarginEnglish : config.search.relatedMinMarginWelsh;
+    minScore = Math.max(minScore, median + margin);
+  }
   const best = [...scores.keys()]
     .filter((i) => scores[i] >= minScore)
     .sort((a, b) => scores[b] - scores[a])
