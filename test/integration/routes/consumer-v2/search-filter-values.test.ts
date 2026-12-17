@@ -425,8 +425,9 @@ describe('Smart search by filter values', () => {
       beforeAll(async () => {
         config.search.meaning = true;
         config.search.modelServiceUrl = 'https://model.test';
-        // the made-up vectors score far below a real model's, so these tests need no minimum score
+        // the made-up vectors score far below a real model's, so these tests need no minimum score or margin
         config.search.relatedMinScoreEnglish = 0;
+        config.search.relatedMinMarginEnglish = 0;
         jest.mocked(embed).mockResolvedValue({ model: 'model-a', vectors: [Float32Array.from([1, 0])] });
         const ds = dbManager.getPublisherDataSource();
         for (const [revisionId, vector] of [
@@ -444,6 +445,7 @@ describe('Smart search by filter values', () => {
         config.search.meaning = false;
         config.search.modelServiceUrl = savedSearchConfig.modelServiceUrl;
         config.search.relatedMinScoreEnglish = savedSearchConfig.relatedMinScoreEnglish;
+        config.search.relatedMinMarginEnglish = savedSearchConfig.relatedMinMarginEnglish;
         await dbManager.getPublisherDataSource().query('DELETE FROM search_embedding');
         clearMeaningCache();
       });

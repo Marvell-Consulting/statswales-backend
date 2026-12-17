@@ -97,6 +97,27 @@ describe('search config', () => {
     }
   });
 
+  it('needs a dataset found by meaning alone to score 0.03 above the search median in both languages, unless set', () => {
+    delete process.env.SEARCH_RELATED_MIN_MARGIN_EN;
+    delete process.env.SEARCH_RELATED_MIN_MARGIN_CY;
+    expect(getDefaultConfig().search.relatedMinMarginEnglish).toBe(0.03);
+    expect(getDefaultConfig().search.relatedMinMarginWelsh).toBe(0.03);
+
+    process.env.SEARCH_RELATED_MIN_MARGIN_EN = '0.05';
+    process.env.SEARCH_RELATED_MIN_MARGIN_CY = '0.04';
+    expect(getDefaultConfig().search.relatedMinMarginEnglish).toBe(0.05);
+    expect(getDefaultConfig().search.relatedMinMarginWelsh).toBe(0.04);
+
+    for (const value of ['1.5', '-0.2', 'high', '']) {
+      process.env.SEARCH_RELATED_MIN_MARGIN_EN = value;
+      process.env.SEARCH_RELATED_MIN_MARGIN_CY = value;
+      expect(getDefaultConfig().search.relatedMinMarginEnglish).toBe(0.03);
+      expect(getDefaultConfig().search.relatedMinMarginWelsh).toBe(0.03);
+    }
+    delete process.env.SEARCH_RELATED_MIN_MARGIN_EN;
+    delete process.env.SEARCH_RELATED_MIN_MARGIN_CY;
+  });
+
   it('keeps at most 10 datasets found by meaning unless SEARCH_RELATED_LIMIT says otherwise', () => {
     delete process.env.SEARCH_RELATED_LIMIT;
     expect(getDefaultConfig().search.relatedLimit).toBe(10);
