@@ -45,6 +45,14 @@ describe('periodsToIndex', () => {
     expect(periodsToIndex(rows)[0].year).toBe(2025);
   });
 
+  it('keeps a calendar year over a rolling year that ends in the same year', () => {
+    const rows = [
+      period('YE0625', '2024-07-01', '2025-06-30', 'Rolling Year'),
+      period('2025', '2025-01-01', '2025-12-31')
+    ];
+    expect(periodsToIndex(rows).map((p) => [p.year, p.reference])).toEqual([[2025, '2025']]);
+  });
+
   it('stores a Welsh rolling year under the year it ends in', () => {
     const rows = [period('YE0625', '2024-07-01', '2025-06-30', 'Blwyddyn Dreigl', 'cy-gb')];
     expect(periodsToIndex(rows)[0].year).toBe(2025);

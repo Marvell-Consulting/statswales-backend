@@ -75,7 +75,13 @@ export const periodsToIndex = (rows: DatePeriodRow[]): IndexedPeriod[] => {
         return { ...p, yearLong, year };
       })
       .filter((p) => p.year >= MIN_YEAR && p.year <= MAX_YEAR)
-      .sort((a, b) => a.start.getTime() - b.start.getTime());
+      // a period that starts in its stored year comes before one that is stored under the year it ends in, so
+      // calendar 2025 is kept rather than the rolling year ending in June 2025
+      .sort((a, b) => {
+        const startsInYear = (p: { start: Date; year: number }): number =>
+          p.start.getUTCFullYear() === p.year ? 0 : 1;
+        return startsInYear(a) - startsInYear(b) || a.start.getTime() - b.start.getTime();
+      });
 
     const yearLong = periods.some((p) => p.yearLong);
     const seen = new Set<number>();
