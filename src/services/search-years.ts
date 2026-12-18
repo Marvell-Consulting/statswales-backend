@@ -7,8 +7,8 @@ export interface YearInSearch {
   end: number;
 }
 
-// Words that make a number a quantity ("over 2000", "2024 or more") and not a year. Checked against the committed
-// search terms, English and Welsh.
+// Words that make a number a quantity ("over 2000", "2024 or more") and not a year, in English and Welsh. To be
+// checked against real searches.
 const QUANTITY_BEFORE = new Set(['over', 'under', 'aged', 'dros']);
 const QUANTITY_AFTER = [
   ['or', 'more'],

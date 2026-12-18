@@ -1,7 +1,6 @@
 import { format as pgformat } from '@scaleleap/pg-format/lib/pg-format';
 
 import { dbManager } from '../db/database-manager';
-import { cubeDataSource } from '../db/cube-source';
 import { DateDimensionTypes, DimensionType } from '../enums/dimension-type';
 import { t } from '../middleware/translation';
 import { logger } from '../utils/logger';
@@ -110,7 +109,7 @@ interface DatePeriodFilter {
 // Reads the rows of a revision's date lookup table, or none if it has no dates, as a lookup table of an older dataset
 // might not
 const readDatePeriodRows = async (revisionId: string, column: string): Promise<DatePeriodRow[]> => {
-  const cubeDB = cubeDataSource.createQueryRunner();
+  const cubeDB = dbManager.getCubeDataSource().createQueryRunner();
   try {
     const table = `${makeCubeSafeString(column)}_lookup`;
     const columns = (await cubeDB.query(

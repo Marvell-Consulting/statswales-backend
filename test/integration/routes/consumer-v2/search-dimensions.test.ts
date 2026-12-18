@@ -94,8 +94,10 @@ const MONTHS = [
   'July',
   'August',
   'September',
-  'October'
-].concat(['November', 'December']);
+  'October',
+  'November',
+  'December'
+];
 // January 2024 to March 2025
 const monthRows: LookupRow[] = Array.from({ length: 15 }, (_, i) => {
   const year = 2024 + Math.floor(i / 12);
@@ -823,7 +825,8 @@ describe('Smart search by filter value and year', () => {
       const values = jest
         .spyOn(PublishedDatasetRepository, 'wholeValueMatches')
         .mockRejectedValueOnce(new Error('connection lost'));
-      const logged = jest.spyOn(logger, 'error');
+      // silenced, so the expected error and its stack don't print
+      const logged = jest.spyOn(logger, 'error').mockImplementation(() => undefined);
       try {
         const res = await search('population estimates 2024');
         expect(res.status).toBe(200);

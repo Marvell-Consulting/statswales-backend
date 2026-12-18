@@ -89,7 +89,8 @@ const mutatedForms = (word: string): string[] => {
 };
 
 // The forms a word could be a mutation of, the reverse of mutatedForms: "mhowys" for "powys", "nghaerdydd" for
-// "caerdydd". The word itself comes first. Forms that aren't words do no harm, as nothing matches them.
+// "caerdydd". The word itself comes first. Forms that aren't words do no harm, as nothing matches them. A lost g is
+// put back only before a vowel, not before l or r, to keep the forms to look up down.
 export const radicalForms = (word: string): string[] => {
   const forms = new Set([word]);
   for (const [from, mutations] of MUTATIONS) {

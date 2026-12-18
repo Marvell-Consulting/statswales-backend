@@ -118,11 +118,14 @@ const findMatches =
     const withWords = new Set(words);
     const places = await findPlaceMatches(locale, keywords, withWords);
     const shown = new Set([...words, ...places.ids]);
-    const filterMatches = await search.filterValues();
+    // independent of each other, so run together to keep the search quick
+    const [filterMatches, found] = await Promise.all([
+      search.filterValues(),
+      findDimensionMatchesOrNone(locale, keywords, shown)
+    ]);
     const filters = [...new Set(filterMatches.map((match) => match.id))].filter((id) => !shown.has(id));
     // a dataset already found by one filter value keeps its place among those matches, so no match moves
     const withFilter = new Set(filters);
-    const found = await findDimensionMatchesOrNone(locale, keywords, shown);
     const dimensions = found.ids.filter((id) => !withFilter.has(id));
 
     // A dataset's whole values first, then its other values while it has fewer than FILTER_MATCHES_PER_DATASET. Whole
@@ -141,6 +144,8 @@ const findMatches =
     return { words, places: places.ids, dimensions, filters, filterValues };
   };
 
+// Dimension matches count, so a search matched only by its parts isn't spelling corrected: every word in it was
+// found as a filter value, a place, a year or in the datasets' words
 const matched = (m: Matches): number => m.words.length + m.places.length + m.dimensions.length + m.filters.length;
 
 // When nothing matched, the search with any misspelt words corrected, if that finds something. Correction is an extra,

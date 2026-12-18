@@ -465,8 +465,8 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
     return getBaseSearchQuery(lang)
       .innerJoin('search_filter_value', 'sfv', 'sfv.revision_id = pr.revision_id AND sfv.language = :lang')
       .andWhere(
-        `${comparable('sfv.description')} IN (SELECT ${comparable('name')} FROM unnest(CAST(:placeNames AS text[])) AS name)`,
-        { placeNames: texts }
+        `${comparable('sfv.description')} IN (SELECT ${comparable('name')} FROM unnest(CAST(:texts AS text[])) AS name)`,
+        { texts }
       )
       .select([
         'd.id AS id',
