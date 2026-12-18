@@ -454,10 +454,11 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
   // of punctuation or spaces as one space.
   async placeValueMatches(locale: Locale, names: string[]): Promise<FilterValueMatch[]> {
     const matches = await this.wholeValueMatches(locale, names);
-    return matches.map(({ text: _text, ...match }) => match);
+    return matches.map(({ text: _text, firstPublishedAt: _firstPublishedAt, ...match }) => match);
   },
 
-  // placeValueMatches for any text, with each match's value as compared, so the caller can tell which text it matched
+  // placeValueMatches for any text, with each match's value as compared, so the caller can tell which text it matched,
+  // and when its dataset was first published, so matches from this and yearMatches can be put in one order
   async wholeValueMatches(locale: Locale, texts: string[]): Promise<WholeValueMatch[]> {
     if (texts.length === 0) return [];
     const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
@@ -472,7 +473,8 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
         'sfv.dimension_name AS dimension',
         'sfv.fact_table_column AS column',
         'sfv.reference AS reference',
-        'sfv.description AS value'
+        'sfv.description AS value',
+        'd.first_published_at AS "firstPublishedAt"'
       ])
       .addSelect(comparable('sfv.description'), 'text')
       .orderBy('d.first_published_at', 'DESC')
@@ -481,7 +483,8 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
   },
 
   // The date periods of the datasets the site shows that fall in any of the given years, as copied for search. A
-  // filter's periods are the year-long ones if it has any, and otherwise the first of each year.
+  // filter's periods are the year-long ones if it has any, and otherwise the first of each year. Each has when its
+  // dataset was first published, as wholeValueMatches does.
   async yearMatches(locale: Locale, years: number[]): Promise<YearMatch[]> {
     if (years.length === 0) return [];
     const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
@@ -495,7 +498,8 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
         'sdp.reference AS reference',
         'sdp.description AS value',
         'sdp.year AS year',
-        'sdp.year_long AS "yearLong"'
+        'sdp.year_long AS "yearLong"',
+        'd.first_published_at AS "firstPublishedAt"'
       ])
       .orderBy('d.first_published_at', 'DESC')
       .addOrderBy('sdp.dimension_name')
@@ -810,12 +814,14 @@ export interface FilterValueMatch {
 // A filter value that is the whole of some text, with the text as it was compared
 export interface WholeValueMatch extends FilterValueMatch {
   text: string;
+  firstPublishedAt: Date | null;
 }
 
 // A date period in a year, and the dataset it belongs to
 export interface YearMatch extends FilterValueMatch {
   year: number;
   yearLong: boolean;
+  firstPublishedAt: Date | null;
 }
 
 // SQL to compare text without regard to case, accents or punctuation: lower case, without accents, and with any run of

@@ -1,7 +1,12 @@
 import { config } from '../config';
 import { FilterMatch } from '../dtos/search-result-dto';
 import { Locale } from '../enums/locale';
-import { FilterValueMatch, PublishedDatasetRepository } from '../repositories/published-dataset';
+import {
+  FilterValueMatch,
+  PublishedDatasetRepository,
+  WholeValueMatch,
+  YearMatch
+} from '../repositories/published-dataset';
 
 import { findPlaces, LEFT_OUT, placeText, QUOTED, radicalForms, SMALL_WORDS, wordsOf } from './search-places';
 import { findYears } from './search-years';
@@ -122,7 +127,7 @@ const asksForEither = (rest: string): boolean => wordsOf(rest).some((word) => wo
 // The datasets that match a search by whole filter values, a place and a year, with any words left over found by
 // rank, and the parts chosen for each. A dataset not in shown matches if nothing is left over and it has at least two
 // parts, as a single value is left to the filter value search, or if rank finds it by the words left over. New matches
-// come in the order their rest ranks them, a dataset with nothing left over first, then the newest first.
+// come in the order their rest ranks them, a dataset with nothing left over counting as first, then the newest first.
 export const findDimensionMatches = async (
   locale: Locale,
   keywords: string,
@@ -138,17 +143,19 @@ export const findDimensionMatches = async (
     PublishedDatasetRepository.yearMatches(locale, [...new Set(years.map(({ year }) => year))])
   ]);
 
-  // Each dataset's candidates, in the order the value query gives the datasets, newest first, then any found only by
-  // year, newest first. chooseParts keeps the first of two candidates with the same span, so places go before values
-  // and values before years: "Cardiff" is then the place whenever a filter has it.
+  // Each dataset's candidates, and when it was first published. chooseParts keeps the first of two candidates with the
+  // same span, so places go before values and values before years: "Cardiff" is then the place whenever a filter has
+  // it.
   const candidates = new Map<string, Record<PartKind, Part[]>>();
-  const candidatesOf = (id: string): Record<PartKind, Part[]> => {
-    const found = candidates.get(id) ?? { place: [], value: [], year: [] };
-    candidates.set(id, found);
+  const published = new Map<string, number>();
+  const candidatesOf = (row: WholeValueMatch | YearMatch): Record<PartKind, Part[]> => {
+    const found = candidates.get(row.id) ?? { place: [], value: [], year: [] };
+    candidates.set(row.id, found);
+    published.set(row.id, row.firstPublishedAt ? new Date(row.firstPublishedAt).getTime() : 0);
     return found;
   };
   for (const row of valueRows) {
-    const of = candidatesOf(row.id);
+    const of = candidatesOf(row);
     for (const span of places.get(row.text) ?? []) of.place.push(partOf('place', span, row));
     for (const span of values.get(row.text) ?? []) {
       // a value that is a year written the same way, such as "2019-20", is the search's year
@@ -157,7 +164,7 @@ export const findDimensionMatches = async (
     }
   }
   for (const row of yearRows) {
-    const of = candidatesOf(row.id);
+    const of = candidatesOf(row);
     for (const { span } of years.filter(({ year }) => year === row.year)) of.year.push(partOf('year', span, row));
   }
 
@@ -191,7 +198,6 @@ export const findDimensionMatches = async (
     }
   });
 
-  const newest = new Map([...candidates.keys()].map((id, i) => [id, i]));
-  matched.sort((a, b) => a.position - b.position || newest.get(a.id)! - newest.get(b.id)!);
+  matched.sort((a, b) => a.position - b.position || published.get(b.id)! - published.get(a.id)!);
   return { ids: matched.map(({ id }) => id), parts };
 };

@@ -12,7 +12,7 @@ import { LookupRow, seedPublishedDataset } from '../../../helpers/seed-published
 import BlobStorage from '../../../../src/services/blob-storage';
 import { copyFilterValues } from '../../../../src/services/search-filter-values';
 import { copyDatePeriods } from '../../../../src/services/search-date-periods';
-import { PublishedDatasetRepository, WholeValueMatch } from '../../../../src/repositories/published-dataset';
+import { PublishedDatasetRepository, WholeValueMatch, YearMatch } from '../../../../src/repositories/published-dataset';
 import { findDimensionMatches, MAX_RESTS } from '../../../../src/services/search-dimensions';
 import { keywordSearch } from '../../../../src/services/smart-search';
 import { config } from '../../../../src/config';
@@ -262,7 +262,13 @@ describe('Smart search by filter value and year', () => {
       const matches = await PublishedDatasetRepository.wholeValueMatches(Locale.English, ['asthma']);
 
       expect(matches).toEqual([
-        expect.objectContaining({ id: DS_ASTHMA, dimension: 'Register', value: 'Asthma', text: 'asthma' })
+        expect.objectContaining({
+          id: DS_ASTHMA,
+          dimension: 'Register',
+          value: 'Asthma',
+          text: 'asthma',
+          firstPublishedAt: expect.any(Date)
+        })
       ]);
     });
 
@@ -290,7 +296,14 @@ describe('Smart search by filter value and year', () => {
       const matches = await PublishedDatasetRepository.yearMatches(Locale.English, [2024]);
 
       expect(matches).toContainEqual(
-        expect.objectContaining({ id: DS_POP, dimension: 'Year', value: '2024', year: 2024, yearLong: true })
+        expect.objectContaining({
+          id: DS_POP,
+          dimension: 'Year',
+          value: '2024',
+          year: 2024,
+          yearLong: true,
+          firstPublishedAt: expect.any(Date)
+        })
       );
     });
 
@@ -440,13 +453,16 @@ describe('Smart search by filter value and year', () => {
       expect(reasons(parts, DS_POP)).toEqual(['Area: Wrexham', 'Year: 2024']);
     });
 
-    const valueRow = (id: string, text: string): WholeValueMatch => ({
+    // made-up rows come newest first, as the queries give them, unless a test says when they were published
+    const published = (daysAgo: number): Date => new Date(Date.now() - daysAgo * ONE_DAY_MS);
+    const valueRow = (id: string, text: string, firstPublishedAt = published(1)): WholeValueMatch => ({
       id,
       dimension: text,
       column: text,
       reference: text,
       value: text,
-      text
+      text,
+      firstPublishedAt
     });
 
     it('takes one year for a dataset, even when ordinary filters have both years searched', async () => {
@@ -466,12 +482,12 @@ describe('Smart search by filter value and year', () => {
     it('orders new matches by their rest, then the newest first', async () => {
       // newest first, as the value query gives them
       const rows = [
-        valueRow('second-in-rest', 'alpha'),
-        valueRow('first-in-rest', 'charlie'),
-        valueRow('nothing-left', 'alpha'),
-        valueRow('nothing-left', 'bravo'),
-        valueRow('nothing-left', 'charlie'),
-        valueRow('not-in-rest', 'bravo')
+        valueRow('second-in-rest', 'alpha', published(1)),
+        valueRow('first-in-rest', 'charlie', published(2)),
+        valueRow('nothing-left', 'alpha', published(3)),
+        valueRow('nothing-left', 'bravo', published(3)),
+        valueRow('nothing-left', 'charlie', published(3)),
+        valueRow('not-in-rest', 'bravo', published(4))
       ];
       const spy = jest.spyOn(PublishedDatasetRepository, 'wholeValueMatches').mockResolvedValueOnce(rows);
       const rankings = new Map([
@@ -485,6 +501,37 @@ describe('Smart search by filter value and year', () => {
         expect(ids).toEqual(['first-in-rest', 'nothing-left', 'second-in-rest']);
       } finally {
         spy.mockRestore();
+      }
+    });
+
+    it('puts a newer dataset found by year before an older one found by value, at the same place in their rests', async () => {
+      const values = jest
+        .spyOn(PublishedDatasetRepository, 'wholeValueMatches')
+        .mockResolvedValueOnce([valueRow('older', 'alpha', published(5))]);
+      const yearRow: YearMatch = {
+        id: 'newer',
+        dimension: 'Year',
+        column: 'year',
+        reference: '2024',
+        value: '2024',
+        year: 2024,
+        yearLong: true,
+        firstPublishedAt: published(1)
+      };
+      const years = jest.spyOn(PublishedDatasetRepository, 'yearMatches').mockResolvedValueOnce([yearRow]);
+      const rankings = new Map([
+        ['2024', ['older']],
+        ['alpha', ['newer']]
+      ]);
+      try {
+        const { ids } = await find(
+          'alpha 2024',
+          jest.fn(async (text: string) => rankings.get(text) ?? [])
+        );
+        expect(ids).toEqual(['newer', 'older']);
+      } finally {
+        values.mockRestore();
+        years.mockRestore();
       }
     });
 
