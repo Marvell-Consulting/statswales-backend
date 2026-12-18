@@ -34,9 +34,10 @@ export const findYears = (keywords: string): YearInSearch[] => {
     const year = Number(words[i].text);
     let end = i + 1;
 
-    // "2024-25", "2024/25" and "2024-2025" are the year they start in; any other second word is not a year
+    // "2024-25", "2024/25" and "2024-2025", with a hyphen, slash or en dash, are the year they start in; any other
+    // second word is not a year
     const next = words[i + 1];
-    if (next && ['-', '/'].includes(keywords.slice(words[i].end, next.start))) {
+    if (next && ['-', '/', '\u2013'].includes(keywords.slice(words[i].end, next.start))) {
       const following = year + 1;
       const ok = next.text === String(following) || next.text === String(following % 100).padStart(2, '0');
       if (!ok) {

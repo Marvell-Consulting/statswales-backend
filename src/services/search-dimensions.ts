@@ -140,7 +140,8 @@ const asksForEither = (rest: string): boolean => wordsOf(rest).some((word) => wo
 // The datasets that match a search by whole filter values, a place and a year, with any words left over found by
 // rank, and the parts chosen for each. A dataset not in shown matches if nothing is left over and it has at least two
 // parts, as a single value is left to the filter value search, or if rank finds it by the words left over. New matches
-// come in the order their rest ranks them, a dataset with nothing left over counting as first, then the newest first.
+// come in the order their rest ranks them. A dataset with nothing left over takes the first position (0) in a ranking,
+// so among datasets at the same position the newest comes first.
 export const findDimensionMatches = async (
   locale: Locale,
   keywords: string,

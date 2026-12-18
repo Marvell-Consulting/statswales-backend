@@ -1,4 +1,3 @@
-import { i18next } from '../../../src/middleware/translation';
 import { DatePeriodRow, periodsToIndex } from '../../../src/services/search-date-periods';
 
 const period = (
@@ -24,11 +23,6 @@ const monthlyPeriod = (firstYear: number, i: number): DatePeriodRow => {
 };
 
 describe('periodsToIndex', () => {
-  // the translations load in the background when the module is first imported
-  beforeAll(async () => {
-    await i18next.init({ ...i18next.options, initImmediate: false });
-  });
-
   it('stores a year-long period under the year it starts in', () => {
     const rows = [
       period('2023', '2023-01-01', '2023-12-31'),
@@ -42,6 +36,16 @@ describe('periodsToIndex', () => {
 
   it('stores a rolling year under the year it ends in', () => {
     const rows = [period('YE0625', '2024-07-01', '2025-06-30', 'Rolling Year')];
+    expect(periodsToIndex(rows)[0].year).toBe(2025);
+  });
+
+  it('stores a year-ending rolling year under the year it ends in', () => {
+    const rows = [period('YE0625', '2024-07-01', '2025-06-30', 'Year ending')];
+    expect(periodsToIndex(rows)[0].year).toBe(2025);
+  });
+
+  it('stores a Welsh year-ending rolling year under the year it ends in', () => {
+    const rows = [period('YE0625', '2024-07-01', '2025-06-30', 'Blwyddyn yn gorffen', 'cy-gb')];
     expect(periodsToIndex(rows)[0].year).toBe(2025);
   });
 

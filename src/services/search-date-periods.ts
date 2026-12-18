@@ -2,7 +2,8 @@ import { format as pgformat } from '@scaleleap/pg-format/lib/pg-format';
 
 import { dbManager } from '../db/database-manager';
 import { DateDimensionTypes, DimensionType } from '../enums/dimension-type';
-import { t } from '../middleware/translation';
+import cy from '../resources/locales/cy.json';
+import en from '../resources/locales/en.json';
 import { logger } from '../utils/logger';
 
 import { makeCubeSafeString } from './cube-builder';
@@ -39,6 +40,17 @@ const LANGUAGES = [
   { cube: 'cy-gb', stored: 'cy-GB' }
 ];
 
+// The labels a cube writes in date_type for a rolling year, in each language: from a year format, and from a rolling
+// period code such as YE. Read from the locale files, as i18next loads its translations in the background and may not
+// have them when the backfill job runs.
+const rollingYearLabels = (locale: typeof en): Set<string> =>
+  new Set([locale.date_format.year.rolling, locale.date_format.rolling.year_ending.replace('{{date}}', '').trim()]);
+
+const ROLLING_YEAR_LABELS = new Map<string, Set<string>>([
+  ['en-GB', rollingYearLabels(en)],
+  ['cy-GB', rollingYearLabels(cy as typeof en)]
+]);
+
 // The year column is a smallint, and a date outside these years is a mistake in the data
 const MIN_YEAR = 1000;
 const MAX_YEAR = 9999;
@@ -62,14 +74,14 @@ const isYearLong = (start: Date, end: Date): boolean => {
 export const periodsToIndex = (rows: DatePeriodRow[]): IndexedPeriod[] => {
   const result: IndexedPeriod[] = [];
   for (const { cube, stored } of LANGUAGES) {
-    const rolling = t('date_format.year.rolling', { lng: stored });
+    const rolling = ROLLING_YEAR_LABELS.get(stored) ?? new Set<string>();
     const periods = rows
       .filter((row) => row.language === cube)
       .map((row) => ({ row, start: parseDate(row.start_date), end: parseDate(row.end_date) }))
       .filter((p): p is { row: DatePeriodRow; start: Date; end: Date } => p.start !== undefined && p.end !== undefined)
       .map((p) => {
         const yearLong = isYearLong(p.start, p.end);
-        const isRolling = yearLong && p.row.date_type === rolling;
+        const isRolling = yearLong && p.row.date_type !== null && rolling.has(p.row.date_type);
         const year = (isRolling ? p.end : p.start).getUTCFullYear();
         return { ...p, yearLong, year };
       })

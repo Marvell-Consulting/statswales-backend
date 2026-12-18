@@ -457,15 +457,17 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
     return matches.map(({ text: _text, firstPublishedAt: _firstPublishedAt, ...match }) => match);
   },
 
-  // placeValueMatches for any text, with each match's value as compared, so the caller can tell which text it matched,
-  // and when its dataset was first published, so matches from this and yearMatches can be put in one order
+  // placeValueMatches for any text, with each match's text as it was given, so the caller can tell which text it
+  // matched, and when its dataset was first published, so matches from this and yearMatches can be put in one order
   async wholeValueMatches(locale: Locale, texts: string[]): Promise<WholeValueMatch[]> {
     if (texts.length === 0) return [];
     const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
     return getBaseSearchQuery(lang)
       .innerJoin('search_filter_value', 'sfv', 'sfv.revision_id = pr.revision_id AND sfv.language = :lang')
-      .andWhere(
-        `${comparable('sfv.description')} IN (SELECT ${comparable('name')} FROM unnest(CAST(:texts AS text[])) AS name)`,
+      .innerJoin(
+        '(SELECT unnest(CAST(:texts AS text[])) AS name)',
+        'searched',
+        `${comparable('sfv.description')} = ${comparable('searched.name')}`,
         { texts }
       )
       .select([
@@ -476,7 +478,7 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
         'sfv.description AS value',
         'd.first_published_at AS "firstPublishedAt"'
       ])
-      .addSelect(comparable('sfv.description'), 'text')
+      .addSelect('searched.name', 'text')
       .orderBy('d.first_published_at', 'DESC')
       .addOrderBy('sfv.dimension_name')
       .getRawMany();

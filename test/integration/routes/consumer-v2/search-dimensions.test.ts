@@ -20,6 +20,7 @@ import { copyFilterValues } from '../../../../src/services/search-filter-values'
 import { copyDatePeriods } from '../../../../src/services/search-date-periods';
 import { PublishedDatasetRepository, WholeValueMatch, YearMatch } from '../../../../src/repositories/published-dataset';
 import { findDimensionMatches, MAX_RESTS } from '../../../../src/services/search-dimensions';
+import { placeText } from '../../../../src/services/search-places';
 import { keywordSearch } from '../../../../src/services/smart-search';
 import { config } from '../../../../src/config';
 import { logger } from '../../../../src/utils/logger';
@@ -68,7 +69,10 @@ const areaRows: LookupRow[] = [
   ...bilingual('W1', 'Wrexham', 'Wrecsam', 1),
   ...bilingual('W2', 'Ynys Môn', 'Ynys Môn', 2)
 ];
-const cardiffRows: LookupRow[] = bilingual('W3', 'Cardiff', 'Caerdydd', 1);
+const cardiffRows: LookupRow[] = [
+  ...bilingual('W3', 'Cardiff', 'Caerdydd', 1),
+  ...bilingual('W9', 'Gwład', 'Gwład', 2)
+];
 const wardRows: LookupRow[] = [
   ...bilingual('A1', 'Asthma ward, Cardiff and Vale', "Ward asthma, Caerdydd a'r Fro", 1),
   ...bilingual('D1', 'Diabetes ward, Cardiff and Vale', "Ward diabetes, Caerdydd a'r Fro", 2)
@@ -277,8 +281,8 @@ describe('Smart search by filter value and year', () => {
         datasetId: DS_UNEMP,
         title: { en: 'Unemployment by local authority', cy: 'Diweithdra yn ôl awdurdod lleol' },
         factColumns: [column('AreaCode'), ...measureColumns],
-        rowBuilder: (): unknown[] => ['W3', 'count', 1, null],
-        rowCount: 1,
+        rowBuilder: (i: number): unknown[] => [i ? 'W9' : 'W3', 'count', 1, null],
+        rowCount: 2,
         dimensions: [
           {
             factTableColumn: 'AreaCode',
@@ -393,6 +397,12 @@ describe('Smart search by filter value and year', () => {
       const matches = await PublishedDatasetRepository.wholeValueMatches(Locale.English, ['ynys mon']);
 
       expect(matches).toEqual([expect.objectContaining({ id: DS_POP, dimension: 'Area', value: 'Ynys Môn' })]);
+    });
+
+    it('returns the text searched for, when the database changes a letter that the search keeps', async () => {
+      const matches = await PublishedDatasetRepository.wholeValueMatches(Locale.English, [placeText('Gwład')]);
+
+      expect(matches).toEqual([expect.objectContaining({ id: DS_UNEMP, value: 'Gwład', text: 'gwład' })]);
     });
 
     it('does not find a value that only contains the text', async () => {

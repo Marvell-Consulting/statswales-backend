@@ -24,6 +24,10 @@ describe('findYears', () => {
   ])('does not take a quantity in "%s" for a year', (text) => {
     expect(findYears(text)).toEqual([]);
   });
+  it('finds a year written with an en dash', () => {
+    expect(findYears('pupils 2024\u2013' + '25')).toEqual([{ year: 2024, start: 1, end: 3 }]);
+  });
+
   it('finds each year in a search with two', () => {
     expect(findYears('2023 and 2024').map((y) => y.year)).toEqual([2023, 2024]);
   });
