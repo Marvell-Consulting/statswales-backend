@@ -545,6 +545,24 @@ describe('Smart search by filter value and year', () => {
       expect(rank).not.toHaveBeenCalled();
     });
 
+    it('does not match a search naming two places', async () => {
+      // the second place would otherwise be left over, and a rank that finds the dataset for it would match
+      const rank = jest.fn().mockResolvedValue([DS_ASTHMA]);
+      const { ids } = await find('asthma Wrexham Cardiff', rank);
+
+      expect(ids).toEqual([]);
+      expect(rank).not.toHaveBeenCalled();
+    });
+
+    it('does not match a value joined to a place with or', async () => {
+      // the leftover "or" is not ranked, as a search for it would read it as either of two words
+      const rank = jest.fn().mockResolvedValue([DS_ASTHMA]);
+      const { ids } = await find('asthma or Cardiff and Vale', rank);
+
+      expect(ids).toEqual([]);
+      expect(rank).not.toHaveBeenCalled();
+    });
+
     it('matches a year by the first period in it when a filter has no year-long periods', async () => {
       const { ids, parts } = await find('house prices 2024');
 

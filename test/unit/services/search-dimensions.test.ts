@@ -63,6 +63,16 @@ describe('searchPhrases', () => {
     expect(searchPhrases('households 2024 or more', en)!.values.has('2024 or more')).toBe(true);
   });
 
+  it('leaves a search naming two places alone, but not with the place rule off', () => {
+    expect(searchPhrases('Cardiff Wrexham population', en)).toBeUndefined();
+    expect(searchPhrases('Cardiff Wrexham population', { welsh: false, places: false })).not.toBeUndefined();
+  });
+
+  it('counts a place inside a longer place, or named twice, as one place', () => {
+    expect(searchPhrases('asthma Cardiff and Vale', en)!.places.size).toBeGreaterThan(0);
+    expect(searchPhrases('Cardiff population Cardiff', en)).not.toBeUndefined();
+  });
+
   it.each(['"asthma" Cardiff', 'asthma -Cardiff'])('leaves %s alone', (text) => {
     expect(searchPhrases(text, en)).toBeUndefined();
   });

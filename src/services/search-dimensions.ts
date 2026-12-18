@@ -45,7 +45,8 @@ const add = (map: Map<string, Span[]>, text: string, span: Span): void => {
 
 // Searches in quotes or leaving a word out are left to the search itself, and give no parts. A place, or a run of
 // words, inside a longer place in the search is left out, as the place rule takes the longest: "Cardiff and Vale" is
-// the health board, so a council's "Cardiff" doesn't match it.
+// the health board, so a council's "Cardiff" doesn't match it. A search that still names two places is left alone, as
+// the place rule leaves it, so the second isn't taken as an ordinary value.
 export const searchPhrases = (
   keywords: string,
   options: { welsh: boolean; places: boolean }
@@ -57,6 +58,16 @@ export const searchPhrases = (
   const found = options.places
     ? findPlaces(keywords).map(({ place, start, length }) => ({ place, span: { start, end: start + length } }))
     : [];
+  // the same test as findPlace: another place that doesn't overlap the longest, then first, place means two places
+  const [main] = [...found].sort(
+    (a, b) => b.span.end - b.span.start - (a.span.end - a.span.start) || a.span.start - b.span.start
+  );
+  if (
+    main &&
+    found.some(({ place, span }) => place !== main.place && !(span.start < main.span.end && main.span.start < span.end))
+  ) {
+    return undefined;
+  }
   const insideLongerPlace = (span: Span): boolean =>
     found.some(
       (other) =>
