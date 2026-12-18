@@ -131,6 +131,9 @@ export interface AppConfig {
     // a search for a subject in a place, such as "unemployment in Cardiff", also matches the datasets with the subject
     // in their title or summary and the place as a filter value (needs filterValues)
     places: boolean;
+    // a search for several whole filter values, such as "asthma Cardiff and Vale 2024", also matches the datasets
+    // with each of them in a different filter, where a value can be a place or a year (needs filterValues)
+    dimensions: boolean;
     modelServiceUrl: string;
     modelTimeoutMs: number;
     // the most datasets found by meaning alone that a search returns, after the datasets that match its words

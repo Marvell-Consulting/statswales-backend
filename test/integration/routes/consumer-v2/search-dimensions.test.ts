@@ -1,8 +1,14 @@
+import request from 'supertest';
+
+import app from '../../../../src/app';
 import { dbManager } from '../../../../src/db/database-manager';
+import { initPassport } from '../../../../src/middleware/passport-auth';
 import { User } from '../../../../src/entities/user/user';
 import { UserGroup } from '../../../../src/entities/user/user-group';
 import { UserGroupRole } from '../../../../src/entities/user/user-group-role';
 import { GroupRole } from '../../../../src/enums/group-role';
+import { SearchMode } from '../../../../src/enums/search-mode';
+import { FilterMatch, SearchResultDTO } from '../../../../src/dtos/search-result-dto';
 import { FactTableColumnType } from '../../../../src/enums/fact-table-column-type';
 import { DimensionType } from '../../../../src/enums/dimension-type';
 import { Locale } from '../../../../src/enums/locale';
@@ -16,6 +22,7 @@ import { PublishedDatasetRepository, WholeValueMatch, YearMatch } from '../../..
 import { findDimensionMatches, MAX_RESTS } from '../../../../src/services/search-dimensions';
 import { keywordSearch } from '../../../../src/services/smart-search';
 import { config } from '../../../../src/config';
+import { logger } from '../../../../src/utils/logger';
 
 jest.mock('../../../../src/services/blob-storage');
 BlobStorage.prototype.listFiles = jest.fn().mockReturnValue([]);
@@ -32,6 +39,11 @@ const DS_PRICES = '66666666-6666-4666-8666-666666666663';
 const DS_SCHEDULED = '66666666-6666-4666-8666-666666666664';
 const DS_PUPILS = '66666666-6666-4666-8666-666666666665';
 const DS_HOUSEHOLDS = '66666666-6666-4666-8666-666666666666';
+const DS_UNEMP = '66666666-6666-4666-8666-666666666667';
+// with DS_ASTHMA, one match of each kind for "asthma Cardiff and Vale": by its words, by place and by one filter value
+const DS_CLINICS = '66666666-6666-4666-8666-666666666668';
+const DS_ADMISSIONS = '66666666-6666-4666-8666-666666666669';
+const DS_WARDS = '66666666-6666-4666-8666-66666666666a';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -54,6 +66,8 @@ const areaRows: LookupRow[] = [
   ...bilingual('W1', 'Wrexham', 'Wrecsam', 1),
   ...bilingual('W2', 'Ynys Môn', 'Ynys Môn', 2)
 ];
+const cardiffRows: LookupRow[] = bilingual('W3', 'Cardiff', 'Caerdydd', 1);
+const wardRows: LookupRow[] = bilingual('A1', 'Asthma ward, Cardiff and Vale', "Ward asthma, Caerdydd a'r Fro", 1);
 
 const period = (reference: string, en: string, cy: string, dates: Partial<LookupRow>, sortOrder: number) => [
   { reference, description: en, language: 'en' as const, dateType: 'Calendar Year', sortOrder, ...dates },
@@ -129,7 +143,7 @@ describe('Smart search by filter value and year', () => {
     const seeds = [
       {
         datasetId: DS_ASTHMA,
-        title: { en: 'Health conditions', cy: 'Cyflyrau iechyd' },
+        title: { en: 'Disease registers', cy: 'Cofrestrau clefydau' },
         factColumns: [column('RegisterCode'), column('BoardCode'), ...measureColumns],
         rowBuilder: (i: number): unknown[] => [i ? 'D' : 'A', 'W1', 'count', i + 1, null],
         rowCount: 2,
@@ -150,7 +164,8 @@ describe('Smart search by filter value and year', () => {
       },
       {
         datasetId: DS_POP,
-        title: { en: 'Population', cy: 'Poblogaeth' },
+        title: { en: 'Population estimates', cy: 'Amcangyfrifon poblogaeth' },
+        summary: { en: 'Estimates of the population in 2024', cy: "Amcangyfrifon o'r boblogaeth yn 2024" },
         factColumns: [column('AreaCode'), column('YearCode'), ...measureColumns],
         rowBuilder: (i: number): unknown[] => [i % 2 ? 'W2' : 'W1', i < 2 ? '2023' : '2024', 'count', i + 1, null],
         rowCount: 4,
@@ -192,15 +207,22 @@ describe('Smart search by filter value and year', () => {
         // not published yet, so the site doesn't show it
         datasetId: DS_SCHEDULED,
         title: { en: 'Council tax', cy: 'Treth gyngor' },
-        factColumns: [column('AreaCode'), ...measureColumns],
-        rowBuilder: (i: number): unknown[] => [i ? 'W2' : 'W1', 'count', i + 1, null],
-        rowCount: 2,
+        factColumns: [column('AreaCode'), column('YearCode'), ...measureColumns],
+        rowBuilder: (i: number): unknown[] => [i % 2 ? 'W2' : 'W1', i < 2 ? '2023' : '2024', 'count', i + 1, null],
+        rowCount: 4,
         dimensions: [
           {
             factTableColumn: 'AreaCode',
             lookupTableId: 'c4c4c4c4-0000-4000-8000-000000000001',
             name: { en: 'Area', cy: 'Ardal' },
             lookupRows: areaRows
+          },
+          {
+            factTableColumn: 'YearCode',
+            type: DimensionType.DatePeriod,
+            lookupTableId: 'c4c4c4c4-0000-4000-8000-000000000002',
+            name: { en: 'Year', cy: 'Blwyddyn' },
+            lookupRows: yearRows
           }
         ],
         publishAt: new Date(Date.now() + 7 * ONE_DAY_MS)
@@ -242,14 +264,73 @@ describe('Smart search by filter value and year', () => {
           }
         ],
         publishAt: new Date(Date.now() - 4 * ONE_DAY_MS)
+      },
+      {
+        datasetId: DS_UNEMP,
+        title: { en: 'Unemployment by local authority', cy: 'Diweithdra yn ôl awdurdod lleol' },
+        factColumns: [column('AreaCode'), ...measureColumns],
+        rowBuilder: (): unknown[] => ['W3', 'count', 1, null],
+        rowCount: 1,
+        dimensions: [
+          {
+            factTableColumn: 'AreaCode',
+            lookupTableId: 'c7c7c7c7-0000-4000-8000-000000000001',
+            name: { en: 'Area', cy: 'Ardal' },
+            lookupRows: cardiffRows
+          }
+        ],
+        publishAt: new Date(Date.now() - 5 * ONE_DAY_MS)
+      },
+      {
+        datasetId: DS_CLINICS,
+        title: { en: 'Asthma clinics in Cardiff and Vale', cy: "Clinigau asthma yng Nghaerdydd a'r Fro" },
+        publishAt: new Date(Date.now() - 6 * ONE_DAY_MS)
+      },
+      {
+        datasetId: DS_ADMISSIONS,
+        title: { en: 'Asthma admissions', cy: 'Derbyniadau asthma' },
+        factColumns: [column('BoardCode'), ...measureColumns],
+        rowBuilder: (): unknown[] => ['W1', 'count', 1, null],
+        rowCount: 1,
+        dimensions: [
+          {
+            factTableColumn: 'BoardCode',
+            lookupTableId: 'c9c9c9c9-0000-4000-8000-000000000001',
+            name: { en: 'Health board', cy: 'Bwrdd iechyd' },
+            lookupRows: healthBoardRows
+          }
+        ],
+        publishAt: new Date(Date.now() - 7 * ONE_DAY_MS)
+      },
+      {
+        datasetId: DS_WARDS,
+        title: { en: 'Hospital wards', cy: 'Wardiau ysbyty' },
+        factColumns: [column('WardCode'), column('BoardCode'), ...measureColumns],
+        rowBuilder: (): unknown[] => ['A1', 'W1', 'count', 1, null],
+        rowCount: 1,
+        dimensions: [
+          {
+            factTableColumn: 'WardCode',
+            lookupTableId: 'cacacaca-0000-4000-8000-000000000001',
+            name: { en: 'Ward', cy: 'Ward' },
+            lookupRows: wardRows
+          },
+          {
+            factTableColumn: 'BoardCode',
+            lookupTableId: 'cacacaca-0000-4000-8000-000000000002',
+            name: { en: 'Health board', cy: 'Bwrdd iechyd' },
+            lookupRows: healthBoardRows
+          }
+        ],
+        publishAt: new Date(Date.now() - 8 * ONE_DAY_MS)
       }
     ];
     for (const [i, seed] of seeds.entries()) {
-      const revisionId = `66666666-6666-4666-8666-aaaaaaaaaaa${i + 1}`;
+      const revisionId = `66666666-6666-4666-8666-aaaaaaaaaaa${(i + 1).toString(16)}`;
       await seedPublishedDataset({
         user,
         revisionId,
-        dataTableId: `66666666-6666-4666-8666-bbbbbbbbbbb${i + 1}`,
+        dataTableId: `66666666-6666-4666-8666-bbbbbbbbbbb${(i + 1).toString(16)}`,
         ...seed
       });
       await copyFilterValues(revisionId);
@@ -549,6 +630,142 @@ describe('Smart search by filter value and year', () => {
         expect(rank).toHaveBeenNthCalledWith(1, 'alpha bravo charlie delta echo foxtrot');
       } finally {
         spy.mockRestore();
+      }
+    });
+  });
+
+  describe('searching', () => {
+    let savedSearchConfig: typeof config.search;
+
+    beforeAll(async () => {
+      await initPassport();
+      savedSearchConfig = { ...config.search };
+      config.search.filterValues = true;
+      config.search.matchDetails = true;
+      config.search.places = true;
+      config.search.dimensions = true;
+      config.search.meaning = false;
+    });
+
+    afterAll(() => {
+      Object.assign(config.search, savedSearchConfig);
+    });
+
+    const search = (keywords: string, lang = 'en-GB') =>
+      request(app).get('/v2/search').query({ mode: SearchMode.Smart, keywords, lang, page_size: 100 });
+    const idsOf = async (keywords: string, lang?: string): Promise<string[]> =>
+      (await search(keywords, lang)).body.data.map((r: SearchResultDTO) => r.id);
+    const hitFor = async (keywords: string, id: string, lang?: string): Promise<SearchResultDTO> =>
+      (await search(keywords, lang)).body.data.find((r: SearchResultDTO) => r.id === id);
+    const reasonsOf = (hit: SearchResultDTO): string[] | undefined =>
+      hit.filter_matches?.map((m: FilterMatch) => `${m.dimension}: ${m.value}`);
+
+    it('finds a dataset by its parts, found by filter, with a reason for each part', async () => {
+      const hit = (await search('asthma Cardiff and Vale')).body.data.find((r: SearchResultDTO) => r.id === DS_ASTHMA);
+      expect(hit.found_by).toBe('filter');
+      expect(hit.filter_matches.map((m: FilterMatch) => `${m.dimension}: ${m.value}`)).toEqual([
+        'Register: Asthma',
+        'Health board: Cardiff and Vale University Health Board'
+      ]);
+    });
+
+    it('matches in Welsh', async () => {
+      const asthma = await hitFor("asthma Caerdydd a'r Fro", DS_ASTHMA, 'cy-GB');
+      expect(asthma.found_by).toBe('filter');
+      expect(reasonsOf(asthma)).toEqual(['Cofrestr: Asthma', 'Bwrdd iechyd: Bwrdd Iechyd Prifysgol Caerdydd a’r Fro']);
+
+      const population = await hitFor('poblogaeth Wrecsam 2024', DS_POP, 'cy-GB');
+      expect(reasonsOf(population)).toEqual(['Ardal: Wrecsam', 'Blwyddyn: 2024']);
+    });
+
+    it('does not take a quantity for a year', async () => {
+      // "2024 or more" has the year in it, but is not the year
+      expect(await idsOf('households 2024')).not.toContain(DS_HOUSEHOLDS);
+    });
+
+    it('keeps every current match in its current order', async () => {
+      for (const keywords of ['population', 'unemployment in Cardiff', 'asthma', 'population Wrexham 2024']) {
+        config.search.dimensions = false;
+        const before = (await search(keywords)).body.data.map((r: SearchResultDTO) => r.id);
+        config.search.dimensions = true;
+        const after = (await search(keywords)).body.data.map((r: SearchResultDTO) => r.id);
+        expect(after.filter((id: string) => before.includes(id))).toEqual(before);
+      }
+    });
+
+    it('puts new matches after the word and place matches and before the single filter value matches', async () => {
+      const { body } = await search('asthma Cardiff and Vale');
+
+      expect(body.data.map((r: SearchResultDTO) => [r.id, r.found_by])).toEqual([
+        [DS_CLINICS, 'words'],
+        [DS_ADMISSIONS, 'words'],
+        [DS_ASTHMA, 'filter'],
+        [DS_WARDS, 'filter']
+      ]);
+    });
+
+    it('gives the parts of a dataset already found by its words', async () => {
+      const hit = await hitFor('population estimates 2024', DS_POP);
+
+      expect(hit.found_by).toBe('words');
+      expect(reasonsOf(hit)).toContain('Year: 2024');
+    });
+
+    it('gives no parts to a dataset found only by one filter value', async () => {
+      // the wards have the health board as a whole value too, but not asthma
+      const hit = await hitFor('asthma Cardiff and Vale', DS_WARDS);
+
+      expect(hit.found_by).toBe('filter');
+      expect(reasonsOf(hit)).toEqual(['Ward: Asthma ward, Cardiff and Vale']);
+    });
+
+    it('does not search a revision the site does not show yet', async () => {
+      // the scheduled dataset has Ynys Môn and 2023 too
+      const { body } = await search('Ynys Môn 2023');
+      const ids = body.data.map((r: SearchResultDTO) => r.id);
+
+      expect(ids).toContain(DS_POP);
+      expect(ids).not.toContain(DS_SCHEDULED);
+      expect(body.count).toBe(ids.length);
+    });
+
+    it('matches nothing new with the setting off', async () => {
+      config.search.dimensions = false;
+      try {
+        expect(await idsOf('asthma Cardiff and Vale')).not.toContain(DS_ASTHMA);
+        expect(reasonsOf(await hitFor('population estimates 2024', DS_POP))).toEqual([]);
+      } finally {
+        config.search.dimensions = true;
+      }
+    });
+
+    it('matches nothing new with filter value search off, as it uses the copies of the values', async () => {
+      config.search.filterValues = false;
+      try {
+        expect(await idsOf('asthma Cardiff and Vale')).not.toContain(DS_ASTHMA);
+      } finally {
+        config.search.filterValues = true;
+      }
+    });
+
+    it('returns the other matches if matching by parts fails', async () => {
+      const values = jest
+        .spyOn(PublishedDatasetRepository, 'wholeValueMatches')
+        .mockRejectedValueOnce(new Error('connection lost'));
+      const logged = jest.spyOn(logger, 'error');
+      try {
+        const res = await search('population estimates 2024');
+        expect(res.status).toBe(200);
+        const hit = res.body.data.find((r: SearchResultDTO) => r.id === DS_POP);
+        expect(hit.found_by).toBe('words');
+        expect(hit.filter_matches).toEqual([]);
+        expect(logged).toHaveBeenCalledWith(
+          expect.any(Error),
+          'smart search: dimension matching failed, returning the other matches'
+        );
+      } finally {
+        values.mockRestore();
+        logged.mockRestore();
       }
     });
   });
