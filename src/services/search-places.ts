@@ -98,7 +98,7 @@ const PATTERNS: { place: Place; words: string[] }[] = PLACES.flatMap((place) =>
 
 // A search's words as typed, with where each starts and ends, and each as placeText gives it
 const WORD = /[\p{L}\p{M}\p{N}]+/gu;
-const wordsOf = (keywords: string): { text: string; start: number; end: number }[] =>
+export const wordsOf = (keywords: string): { text: string; start: number; end: number }[] =>
   [...keywords.matchAll(WORD)].map((match) => ({
     text: placeText(match[0]),
     start: match.index,
