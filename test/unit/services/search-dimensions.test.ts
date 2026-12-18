@@ -16,11 +16,27 @@ describe('searchPhrases', () => {
   it('gives the names of each place in the search, with where it is', () => {
     const { places } = searchPhrases('asthma Cardiff and Vale', en)!;
     expect(places.get('cardiff and vale university health board')).toEqual([{ start: 1, end: 4 }]);
-    expect(places.get('caerdydd')).toEqual([{ start: 1, end: 2 }]);
+    // Cardiff is inside Cardiff and Vale, so is left out
+    expect(places.get('caerdydd')).toBeUndefined();
+  });
+
+  it('leaves out values inside a longer place, as the place rule takes the longest', () => {
+    const { values } = searchPhrases('asthma Cardiff and Vale', en)!;
+    expect(values.has('cardiff')).toBe(false);
+    expect(values.has('and vale')).toBe(false);
+    // the whole place, and runs that only partly overlap it, are kept
+    expect(values.get('cardiff and vale')).toEqual([{ start: 1, end: 4 }]);
+    expect(values.get('asthma cardiff')).toEqual([{ start: 0, end: 2 }]);
+  });
+
+  it('keeps a place no longer place covers', () => {
+    expect(searchPhrases('asthma Cardiff', en)!.places.get('caerdydd')).toEqual([{ start: 1, end: 2 }]);
   });
 
   it('gives no places with the place rule off', () => {
     expect(searchPhrases('asthma Cardiff', { welsh: false, places: false })!.places.size).toBe(0);
+    // so no value is left out for being inside one
+    expect(searchPhrases('asthma Cardiff and Vale', { welsh: false, places: false })!.values.has('cardiff')).toBe(true);
   });
 
   it('never gives a number alone as a value, apart from a year', () => {

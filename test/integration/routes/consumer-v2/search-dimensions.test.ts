@@ -510,6 +510,13 @@ describe('Smart search by filter value and year', () => {
       expect(reasons(parts, DS_HOUSEHOLDS)).toEqual(['Size: 2024 or more']);
     });
 
+    it('does not take a place inside a longer place', async () => {
+      // the council area Cardiff is inside the health board Cardiff and Vale, which the search names
+      const { parts } = await find('unemployment Cardiff and Vale');
+
+      expect(parts.has(DS_UNEMP)).toBe(false);
+    });
+
     it('does not count two values from the same filter', async () => {
       const { ids, parts } = await find('asthma diabetes');
 

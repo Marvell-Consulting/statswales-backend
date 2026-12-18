@@ -43,7 +43,9 @@ const add = (map: Map<string, Span[]>, text: string, span: Span): void => {
   map.set(text, spans);
 };
 
-// Searches in quotes or leaving a word out are left to the search itself, and give no parts
+// Searches in quotes or leaving a word out are left to the search itself, and give no parts. A place, or a run of
+// words, inside a longer place in the search is left out, as the place rule takes the longest: "Cardiff and Vale" is
+// the health board, so a council's "Cardiff" doesn't match it.
 export const searchPhrases = (
   keywords: string,
   options: { welsh: boolean; places: boolean }
@@ -51,6 +53,17 @@ export const searchPhrases = (
   if (QUOTED.test(keywords) || LEFT_OUT.test(keywords)) return undefined;
   const words = wordsOf(keywords);
   const years = findYears(keywords).map(({ year, start, end }) => ({ year, span: { start, end } }));
+
+  const found = options.places
+    ? findPlaces(keywords).map(({ place, start, length }) => ({ place, span: { start, end: start + length } }))
+    : [];
+  const insideLongerPlace = (span: Span): boolean =>
+    found.some(
+      (other) =>
+        other.span.start <= span.start &&
+        span.end <= other.span.end &&
+        span.end - span.start < other.span.end - other.span.start
+    );
 
   const values = new Map<string, Span[]>();
   for (let start = 0; start < words.length; start++) {
@@ -62,16 +75,16 @@ export const searchPhrases = (
       if (run.every((word) => /^\d+$/.test(word)) && !isYear) continue;
 
       const span = { start, end };
+      if (insideLongerPlace(span)) continue;
       const firsts = options.welsh ? radicalForms(run[0]) : [run[0]];
       for (const first of firsts) add(values, [first, ...run.slice(1)].join(' '), span);
     }
   }
 
   const places = new Map<string, Span[]>();
-  if (options.places) {
-    for (const { place, start, length } of findPlaces(keywords)) {
-      for (const name of place.names) add(places, placeText(name), { start, end: start + length });
-    }
+  for (const { place, span } of found) {
+    if (insideLongerPlace(span)) continue;
+    for (const name of place.names) add(places, placeText(name), span);
   }
   return { values, places, years };
 };
