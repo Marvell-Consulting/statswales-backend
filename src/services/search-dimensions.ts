@@ -1,4 +1,7 @@
+import { config } from '../config';
 import { FilterMatch } from '../dtos/search-result-dto';
+import { Locale } from '../enums/locale';
+import { FilterValueMatch, PublishedDatasetRepository } from '../repositories/published-dataset';
 
 import { findPlaces, LEFT_OUT, placeText, QUOTED, radicalForms, SMALL_WORDS, wordsOf } from './search-places';
 import { findYears } from './search-years';
@@ -90,3 +93,105 @@ export const restOf = (keywords: string, parts: Span[]): string =>
     .filter((word) => !SMALL_WORDS.has(word.text))
     .map((word) => keywords.slice(word.start, word.end))
     .join(' ');
+
+// The most different rests one search ranks, so a long search can't make many queries
+export const MAX_RESTS = 5;
+
+export interface DimensionMatches {
+  // the datasets matched by their parts that aren't already shown, in order
+  ids: string[];
+  // the parts chosen for every dataset with any, shown or not, so a dataset found another way can say what matched
+  parts: Map<string, FilterMatch[]>;
+}
+
+const sameSpan = (a: Span, b: Span): boolean => a.start === b.start && a.end === b.end;
+
+const partOf = (kind: PartKind, { start, end }: Span, match: FilterValueMatch): Part => ({
+  kind,
+  start,
+  end,
+  dimension: match.dimension,
+  column: match.column,
+  reference: match.reference,
+  value: match.value
+});
+
+// A search for the rest would read "or" as either of two words, so a rest with it can't stand for the dataset's words
+const asksForEither = (rest: string): boolean => wordsOf(rest).some((word) => word.text === 'or');
+
+// The datasets that match a search by whole filter values, a place and a year, with any words left over found by
+// rank, and the parts chosen for each. A dataset not in shown matches if nothing is left over and it has at least two
+// parts, as a single value is left to the filter value search, or if rank finds it by the words left over. New matches
+// come in the order their rest ranks them, a dataset with nothing left over first, then the newest first.
+export const findDimensionMatches = async (
+  locale: Locale,
+  keywords: string,
+  rank: (text: string) => Promise<string[]>,
+  shown: Set<string>
+): Promise<DimensionMatches> => {
+  const phrases = searchPhrases(keywords, { welsh: !locale.includes('en'), places: config.search.places });
+  if (!phrases) return { ids: [], parts: new Map() };
+  const { values, places, years } = phrases;
+
+  const [valueRows, yearRows] = await Promise.all([
+    PublishedDatasetRepository.wholeValueMatches(locale, [...new Set([...values.keys(), ...places.keys()])]),
+    PublishedDatasetRepository.yearMatches(locale, [...new Set(years.map(({ year }) => year))])
+  ]);
+
+  // Each dataset's candidates, in the order the value query gives the datasets, newest first, then any found only by
+  // year, newest first. chooseParts keeps the first of two candidates with the same span, so places go before values
+  // and values before years: "Cardiff" is then the place whenever a filter has it.
+  const candidates = new Map<string, Record<PartKind, Part[]>>();
+  const candidatesOf = (id: string): Record<PartKind, Part[]> => {
+    const found = candidates.get(id) ?? { place: [], value: [], year: [] };
+    candidates.set(id, found);
+    return found;
+  };
+  for (const row of valueRows) {
+    const of = candidatesOf(row.id);
+    for (const span of places.get(row.text) ?? []) of.place.push(partOf('place', span, row));
+    for (const span of values.get(row.text) ?? []) {
+      // a value that is a year written the same way, such as "2019-20", is the search's year
+      const kind = years.some((year) => sameSpan(year.span, span)) ? 'year' : 'value';
+      of[kind].push(partOf(kind, span, row));
+    }
+  }
+  for (const row of yearRows) {
+    const of = candidatesOf(row.id);
+    for (const { span } of years.filter(({ year }) => year === row.year)) of.year.push(partOf('year', span, row));
+  }
+
+  const parts = new Map<string, FilterMatch[]>();
+  const restIds = new Map<string, string[]>();
+  const matched: { id: string; position: number }[] = [];
+  for (const [id, kinds] of candidates) {
+    const chosen = chooseParts([...kinds.place, ...kinds.value, ...kinds.year]);
+    parts.set(
+      id,
+      chosen.map(({ dimension, column, reference, value }) => ({ dimension, column, reference, value }))
+    );
+    if (shown.has(id)) continue;
+
+    const rest = restOf(keywords, chosen);
+    if (rest === '') {
+      if (chosen.length >= 2) matched.push({ id, position: 0 });
+    } else if (!asksForEither(rest)) {
+      restIds.set(rest, [...(restIds.get(rest) ?? []), id]);
+    }
+  }
+
+  // the rests most datasets share are ranked first, and any past MAX_RESTS aren't ranked, so their datasets don't match
+  const rests = [...restIds].sort(([, a], [, b]) => b.length - a.length).slice(0, MAX_RESTS);
+  const rankings = await Promise.all(rests.map(([rest]) => rank(rest)));
+  rests.forEach(([, ids], i) => {
+    const positions = new Map(rankings[i].map((id, position) => [id, position]));
+    for (const id of ids) {
+      const position = positions.get(id);
+      if (position !== undefined) matched.push({ id, position });
+    }
+  });
+
+  const newest = new Map([...candidates.keys()].map((id, i) => [id, i]));
+  matched.sort((a, b) => a.position - b.position || newest.get(a.id)! - newest.get(b.id)!);
+  return { ids: matched.map(({ id }) => id), parts };
+};

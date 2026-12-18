@@ -15,14 +15,14 @@ import { welshWordFormsQuery } from './welsh-word-forms';
 
 // Keyword search of the published titles and summaries in the site's language: a page of results, every matching
 // dataset's id in order, the results for given datasets, or the filter values that have the search's words
-interface KeywordSearch {
+export interface KeywordSearch {
   page(page?: number, limit?: number): Promise<ResultsetWithCount<SearchResultDTO>>;
   rank(): Promise<string[]>;
   results(ids: string[]): Promise<SearchResultDTO[]>;
   filterValues(): Promise<FilterValueMatch[]>;
 }
 
-const keywordSearch = async (locale: Locale, keywords: string): Promise<KeywordSearch> => {
+export const keywordSearch = async (locale: Locale, keywords: string): Promise<KeywordSearch> => {
   // Welsh text is searched with every form of each word, so mutated and plural forms match. English text is
   // already searched with English stemming.
   if (config.search.wordForms && !locale.includes('en')) {
