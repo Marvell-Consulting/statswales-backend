@@ -66,7 +66,7 @@ describe('chooseParts', () => {
   it('takes the longest first and drops parts that overlap it', () => {
     // "cardiff and vale" (place) over "cardiff" (value)
     const chosen = chooseParts([
-      part('value', 1, 2, 'Area', 'Cardiff'),
+      part('value', 1, 2, 'Local authority', 'Cardiff'),
       part('place', 1, 4, 'Area', 'Cardiff and Vale')
     ]);
     expect(chosen.map((p) => p.kind)).toEqual(['place']);
@@ -92,8 +92,8 @@ describe('chooseParts', () => {
   });
 
   it('gives the parts in search order', () => {
-    const chosen = chooseParts([part('year', 5, 6, 'Year', '2020'), part('value', 0, 2, 'Sex', 'All persons')]);
-    expect(chosen.map((p) => p.start)).toEqual([0, 5]);
+    const chosen = chooseParts([part('year', 0, 1, 'Year', '2020'), part('value', 3, 5, 'Sex', 'All persons')]);
+    expect(chosen.map((p) => p.start)).toEqual([0, 3]);
   });
 });
 
