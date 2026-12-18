@@ -183,12 +183,18 @@ export const findDimensionMatches = async (
     if (rest === '') {
       if (chosen.length >= 2) matched.push({ id, position: 0 });
     } else if (!asksForEither(rest)) {
-      restIds.set(rest, [...(restIds.get(rest) ?? []), id]);
+      const ids = restIds.get(rest);
+      if (ids) ids.push(id);
+      else restIds.set(rest, [id]);
     }
   }
 
-  // the rests most datasets share are ranked first, and any past MAX_RESTS aren't ranked, so their datasets don't match
-  const rests = [...restIds].sort(([, a], [, b]) => b.length - a.length).slice(0, MAX_RESTS);
+  // The rests with the fewest words are ranked first, as their datasets matched the most of the search, then those
+  // most datasets share, then the first found. Any past MAX_RESTS aren't ranked, so their datasets don't match.
+  const wordCount = (rest: string): number => wordsOf(rest).length;
+  const rests = [...restIds]
+    .sort(([a, aIds], [b, bIds]) => wordCount(a) - wordCount(b) || bIds.length - aIds.length)
+    .slice(0, MAX_RESTS);
   const rankings = await Promise.all(rests.map(([rest]) => rank(rest)));
   rests.forEach(([, ids], i) => {
     const positions = new Map(rankings[i].map((id, position) => [id, position]));

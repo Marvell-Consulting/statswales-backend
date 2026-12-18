@@ -650,8 +650,27 @@ describe('Smart search by filter value and year', () => {
       }
     });
 
+    it('tries the rests with the fewest words first, then those most datasets share', async () => {
+      // one dataset matches six words and leaves "golf"; five pairs of datasets match one word each and leave six
+      const words = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf'];
+      const rows = [
+        ...words.slice(0, 5).flatMap((word) => [valueRow(`${word}-1`, word), valueRow(`${word}-2`, word)]),
+        ...words.slice(0, 6).map((word) => valueRow('specific', word))
+      ];
+      const spy = jest.spyOn(PublishedDatasetRepository, 'wholeValueMatches').mockResolvedValueOnce(rows);
+      const rank = jest.fn(async (text: string) => (text === 'golf' ? ['specific'] : []));
+      try {
+        const { ids } = await find(words.join(' '), rank);
+        expect(ids).toEqual(['specific']);
+        expect(rank).toHaveBeenCalledTimes(MAX_RESTS);
+        expect(rank).toHaveBeenNthCalledWith(1, 'golf');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('tries at most MAX_RESTS different rests', async () => {
-      // seven different rests, the last shared by two datasets
+      // seven different rests of the same length, the last shared by two datasets
       const words = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf'];
       const rows = [...words.map((word) => valueRow(word, word)), valueRow('golf-too', 'golf')];
       const spy = jest.spyOn(PublishedDatasetRepository, 'wholeValueMatches').mockResolvedValueOnce(rows);
@@ -660,7 +679,7 @@ describe('Smart search by filter value and year', () => {
         await find(words.join(' '), rank);
         expect(MAX_RESTS).toBe(5);
         expect(rank).toHaveBeenCalledTimes(MAX_RESTS);
-        // the rest most datasets share is tried first
+        // of rests with as many words, the one most datasets share is tried first
         expect(rank).toHaveBeenNthCalledWith(1, 'alpha bravo charlie delta echo foxtrot');
       } finally {
         spy.mockRestore();
