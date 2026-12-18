@@ -10,6 +10,7 @@ import { getTestUser, getTestUserGroup } from '../../../helpers/get-test-user';
 import { LookupRow, seedPublishedDataset } from '../../../helpers/seed-published-dataset';
 import BlobStorage from '../../../../src/services/blob-storage';
 import {
+  backfillDatePeriods,
   copyDatePeriods,
   deleteRevisionDatePeriods,
   datePeriodsOnUnpublish
@@ -195,5 +196,64 @@ describe('Copying date periods for smart search', () => {
       await ds.query('DELETE FROM revision WHERE id = $1', [REV_POP_OLD]);
       await copyDatePeriods(REV_POP);
     }
+  });
+
+  describe('the backfill', () => {
+    it('copies the periods of every revision the site shows or will show, and removes the rest', async () => {
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query('DELETE FROM search_date_period');
+      // a stale copy, of a revision that is no longer shown
+      await ds.query(
+        `INSERT INTO revision (id, dataset_id, revision_index, created_by, approved_at, publish_at, unpublished_at)
+         SELECT $2, dataset_id, 0, created_by, approved_at, publish_at - interval '1 day', now()
+           FROM revision WHERE id = $1`,
+        [REV_POP, REV_POP_OLD]
+      );
+      await ds.query(
+        `INSERT INTO search_date_period (revision_id, language, fact_table_column, dimension_name, year, reference, description, year_long)
+         VALUES ($1, 'en-GB', 'YearCode', 'Year', 2000, '2000', '2000', true)`,
+        [REV_POP_OLD]
+      );
+      try {
+        const result = await backfillDatePeriods();
+
+        expect(result).toEqual({ revisions: 2, copied: 2, failed: 0, removed: 1 });
+        expect(await storedPeriods(REV_POP)).toHaveLength(4);
+        expect(await storedPeriods(REV_BUSES)).toEqual([]);
+        expect(await storedPeriods(REV_POP_OLD)).toEqual([]);
+      } finally {
+        await ds.query('DELETE FROM search_date_period WHERE revision_id = $1', [REV_POP_OLD]);
+        await ds.query('DELETE FROM revision WHERE id = $1', [REV_POP_OLD]);
+      }
+    });
+
+    it('stops after the given number of failures in a row', async () => {
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query(`ALTER SCHEMA "${REV_POP}" RENAME TO "moved-away-pop"`);
+      await ds.query(`ALTER SCHEMA "${REV_BUSES}" RENAME TO "moved-away-buses"`);
+      try {
+        await expect(backfillDatePeriods({ maxFailuresInARow: 2 })).rejects.toThrow(
+          'stopped after 2 failures in a row'
+        );
+      } finally {
+        await ds.query(`ALTER SCHEMA "moved-away-pop" RENAME TO "${REV_POP}"`);
+        await ds.query(`ALTER SCHEMA "moved-away-buses" RENAME TO "${REV_BUSES}"`);
+        await copyDatePeriods(REV_POP);
+      }
+    });
+
+    it('carries on past a revision whose periods cannot be read, and counts it', async () => {
+      const ds = dbManager.getPublisherDataSource();
+      await ds.query(`ALTER SCHEMA "${REV_BUSES}" RENAME TO "moved-away"`);
+      try {
+        const result = await backfillDatePeriods();
+
+        expect(result).toEqual({ revisions: 2, copied: 1, failed: 1, removed: 0 });
+        expect(await storedPeriods(REV_POP)).toHaveLength(4);
+      } finally {
+        await ds.query(`ALTER SCHEMA "moved-away" RENAME TO "${REV_BUSES}"`);
+        await copyDatePeriods(REV_BUSES);
+      }
+    });
   });
 });

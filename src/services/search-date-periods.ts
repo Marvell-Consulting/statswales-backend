@@ -8,7 +8,7 @@ import { logger } from '../utils/logger';
 
 import { makeCubeSafeString } from './cube-builder';
 import { getFilters } from './consumer-view';
-import { shownRevision } from './search-embeddings';
+import { REVISIONS_TO_EMBED, shownRevision } from './search-embeddings';
 
 // A copy of each revision's date periods, for smart search by year (SW-1374): a search such as "population 2023" can
 // be matched to the datasets that have data for 2023. There is one row for each date filter, language and year, so a
@@ -236,4 +236,61 @@ export const datePeriodsOnUnpublish = async (datasetId: string, unpublishedRevis
   } catch (err) {
     logger.error(err, `search date periods: could not update dataset ${datasetId}'s after unpublishing`);
   }
+};
+
+const PROGRESS_EVERY = 100;
+const DEFAULT_MAX_FAILURES_IN_A_ROW = 5;
+
+export interface DatePeriodsBackfillResult {
+  // revisions the site shows or will show
+  revisions: number;
+  // revisions copied in this run, including those with no date periods to copy
+  copied: number;
+  // revisions whose periods could not be copied
+  failed: number;
+  // revisions whose copies were removed, as the site no longer shows them
+  removed: number;
+}
+
+// Copies the date periods of every revision the site shows or will show, the same revisions that have embeddings, and
+// removes the copies of every other revision. Copying a revision replaces what it had, so it is safe to run again. It
+// carries on past a revision that fails, but stops after maxFailuresInARow, as the database is then probably
+// unavailable.
+export const backfillDatePeriods = async ({
+  maxFailuresInARow = DEFAULT_MAX_FAILURES_IN_A_ROW
+} = {}): Promise<DatePeriodsBackfillResult> => {
+  const ds = dbManager.getPublisherDataSource();
+
+  const [{ removed }] = (await ds.query(`
+    WITH deleted AS (
+      DELETE FROM search_date_period WHERE revision_id NOT IN (${REVISIONS_TO_EMBED}) RETURNING revision_id
+    )
+    SELECT count(DISTINCT revision_id)::int AS removed FROM deleted
+  `)) as { removed: number }[];
+
+  const revisions = ((await ds.query(`${REVISIONS_TO_EMBED} ORDER BY id`)) as { id: string }[]).map((r) => r.id);
+  logger.info(`search date periods backfill: ${revisions.length} revisions to copy, ${removed} removed`);
+
+  let copied = 0;
+  let failed = 0;
+  let failuresInARow = 0;
+  for (const [i, revisionId] of revisions.entries()) {
+    try {
+      await copyDatePeriods(revisionId);
+      copied++;
+      failuresInARow = 0;
+    } catch (err) {
+      failed++;
+      failuresInARow++;
+      logger.error(err, `search date periods backfill: could not copy revision ${revisionId}'s`);
+      if (failuresInARow >= maxFailuresInARow) {
+        throw new Error(`search date periods backfill: stopped after ${failuresInARow} failures in a row`);
+      }
+    }
+    if ((i + 1) % PROGRESS_EVERY === 0) {
+      logger.info(`search date periods backfill: ${i + 1} of ${revisions.length} done, ${failed} failed`);
+    }
+  }
+
+  return { revisions: revisions.length, copied, failed, removed };
 };

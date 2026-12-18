@@ -45,6 +45,8 @@
     "search:load-words:js": "node ./dist/jobs/load-search-words.js",
     "search:backfill-embeddings": "ts-node ./src/jobs/backfill-search-embeddings.ts",
     "search:backfill-embeddings:js": "node ./dist/jobs/backfill-search-embeddings.js",
+    "search:backfill-date-periods": "ts-node ./src/jobs/backfill-search-date-periods.ts",
+    "search:backfill-date-periods:js": "node ./dist/jobs/backfill-search-date-periods.js",
     "search:backfill-filter-values": "ts-node ./src/jobs/backfill-search-filter-values.ts",
     "search:backfill-filter-values:js": "node ./dist/jobs/backfill-search-filter-values.js",
     "search:backfill-word-vectors": "ts-node ./src/jobs/backfill-search-word-vectors.ts",
