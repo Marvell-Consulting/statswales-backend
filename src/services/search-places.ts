@@ -55,7 +55,7 @@ const PLACES: Place[] = [
 ].map((names) => ({ names }));
 
 // Words that join a place to the rest of a search, and are left out with it
-const SMALL_WORDS = new Set(['in', 'for', 'of', 'at', 'across', 'the', 'yn', 'ym', 'yng', 'o', 'i', 'y', 'yr']);
+export const SMALL_WORDS = new Set(['in', 'for', 'of', 'at', 'across', 'the', 'yn', 'ym', 'yng', 'o', 'i', 'y', 'yr']);
 
 // Text as names and filter values are compared: lower case, without accents, and with any run of punctuation or
 // spaces as one space, so "Castell-nedd" is "castell nedd" and "Môn" is "mon"
@@ -88,6 +88,19 @@ const mutatedForms = (word: string): string[] => {
   return [word, ...forms.filter((form) => form.length > 0)];
 };
 
+// The forms a word could be a mutation of, the reverse of mutatedForms: "mhowys" for "powys", "nghaerdydd" for
+// "caerdydd". The word itself comes first. Forms that aren't words do no harm, as nothing matches them.
+export const radicalForms = (word: string): string[] => {
+  const forms = new Set([word]);
+  for (const [from, mutations] of MUTATIONS) {
+    for (const to of mutations) {
+      if (word.startsWith(to) && (to !== '' || /^[aeiouwy]/.test(word))) forms.add(from + word.slice(to.length));
+    }
+  }
+  if (word.startsWith('h') && /^[aeiouwy]/.test(word.slice(1))) forms.add(word.slice(1));
+  return [...forms];
+};
+
 // Each way a place can be written in a search, as words, the longest first
 const PATTERNS: { place: Place; words: string[] }[] = PLACES.flatMap((place) =>
   place.names.flatMap((name) => {
@@ -106,9 +119,23 @@ export const wordsOf = (keywords: string): { text: string; start: number; end: n
   }));
 
 // Words in double quotes, as smart search treats them: a lone quote, such as an inch mark, doesn't count
-const QUOTED = /["“”][^"“”]*[\p{L}\p{N}][^"“”]*["“”]/u;
+export const QUOTED = /["“”][^"“”]*[\p{L}\p{N}][^"“”]*["“”]/u;
 // A word left out, as websearch_to_tsquery reads it: "-Cardiff" or "- Cardiff"
-const LEFT_OUT = /(^|\s)-/;
+export const LEFT_OUT = /(^|\s)-/;
+
+// Every place pattern in a search, overlaps included, whatever else the search says
+export const findPlaces = (keywords: string): { place: Place; start: number; length: number }[] => {
+  const words = wordsOf(keywords);
+  const found: { place: Place; start: number; length: number }[] = [];
+  for (const { place, words: pattern } of PATTERNS) {
+    for (let start = 0; start + pattern.length <= words.length; start++) {
+      if (pattern.every((word, i) => words[start + i].text === word)) {
+        found.push({ place, start, length: pattern.length });
+      }
+    }
+  }
+  return found;
+};
 
 // The place in a search and the rest of it as typed, or undefined if it names no place, names more than one, or is a
 // place alone. A search in quotes, one that leaves a word out ("-Cardiff") and one that asks for either of two words
@@ -118,14 +145,7 @@ export const findPlace = (keywords: string): PlaceInSearch | undefined => {
   const words = wordsOf(keywords);
   if (words.some((word) => word.text === 'or')) return undefined;
 
-  const found: { place: Place; start: number; length: number }[] = [];
-  for (const { place, words: pattern } of PATTERNS) {
-    for (let start = 0; start + pattern.length <= words.length; start++) {
-      if (pattern.every((word, i) => words[start + i].text === word)) {
-        found.push({ place, start, length: pattern.length });
-      }
-    }
-  }
+  const found = findPlaces(keywords);
   if (found.length === 0) return undefined;
 
   // the longest, then the first, so "Cardiff and Vale" is the health board and not Cardiff; another place that

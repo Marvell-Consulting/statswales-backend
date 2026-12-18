@@ -1,4 +1,4 @@
-import { findPlace, placeText } from '../../../src/services/search-places';
+import { findPlace, findPlaces, placeText, radicalForms } from '../../../src/services/search-places';
 
 // SW-1374: a search for a subject in a place, such as "unemployment in Cardiff", is split into the place and the rest
 
@@ -90,5 +90,29 @@ describe('placeText', () => {
     expect(placeText('Ynys Môn')).toBe('ynys mon');
     expect(placeText(' Castell-nedd  Port Talbot ')).toBe('castell nedd port talbot');
     expect(placeText("Bwrdd Iechyd Prifysgol Caerdydd a'r Fro")).toBe('bwrdd iechyd prifysgol caerdydd a r fro');
+  });
+});
+
+describe('findPlaces', () => {
+  it('gives every place pattern found, overlaps included', () => {
+    const found = findPlaces('asthma Cardiff and Vale');
+    expect(found.map(({ place, start, length }) => [place.names[0], start, length])).toEqual([
+      ['Cardiff and Vale University Health Board', 1, 3],
+      ['Cardiff', 1, 1]
+    ]);
+  });
+});
+
+describe('radicalForms', () => {
+  it.each([
+    ['mhowys', 'powys'],
+    ['nghaerdydd', 'caerdydd'],
+    ['habertawe', 'abertawe'],
+    ['aerdydd', 'gaerdydd']
+  ])('gives %s as a form of %s', (word, radical) => {
+    expect(radicalForms(word)).toContain(radical);
+  });
+  it('includes the word itself', () => {
+    expect(radicalForms('cardiff')).toContain('cardiff');
   });
 });
