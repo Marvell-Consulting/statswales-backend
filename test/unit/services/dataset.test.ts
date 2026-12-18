@@ -160,6 +160,13 @@ jest.mock('../../../src/services/search-filter-values', () => ({
   filterValuesOnUnpublish: (...a: unknown[]) => mockFilterValuesOnUnpublish(...a)
 }));
 
+const mockDatePeriodsOnApproval = jest.fn();
+const mockDatePeriodsOnUnpublish = jest.fn();
+jest.mock('../../../src/services/search-date-periods', () => ({
+  datePeriodsOnApproval: (...a: unknown[]) => mockDatePeriodsOnApproval(...a),
+  datePeriodsOnUnpublish: (...a: unknown[]) => mockDatePeriodsOnUnpublish(...a)
+}));
+
 const mockWordVectorsOnApproval = jest.fn();
 jest.mock('../../../src/services/search-word-vectors', () => ({
   wordVectorsOnApproval: (...a: unknown[]) => mockWordVectorsOnApproval(...a)
@@ -600,6 +607,18 @@ describe('DatasetService', () => {
       );
     });
 
+    it("copies the approved revision's date periods for search once it is published", async () => {
+      mockRevApprovePublication.mockResolvedValue({ id: 'rev-1' });
+      mockDatasetPublish.mockResolvedValue({ id: 'ds-1', published: true });
+
+      await service.approvePublication('ds-1', 'rev-1', user);
+
+      expect(mockDatePeriodsOnApproval).toHaveBeenCalledWith('rev-1');
+      expect(mockDatePeriodsOnApproval.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockDatasetPublish.mock.invocationCallOrder[0]
+      );
+    });
+
     it('marks the build failed and throws a generic 500 when the cube build fails, without publishing', async () => {
       mockCreateAllCubeFiles.mockRejectedValueOnce(new Error('duplicate key value violates unique constraint'));
 
@@ -842,6 +861,14 @@ describe('DatasetService', () => {
 
       expect(mockIndexOnUnpublish).toHaveBeenCalledWith('ds-1', 'pub-1');
       expect(mockFilterValuesOnUnpublish).toHaveBeenCalledWith('ds-1', 'pub-1');
+    });
+
+    it('updates the date periods for search when a revision is unpublished', async () => {
+      mockCreateAllCubeFiles.mockRejectedValueOnce(new Error('build failed'));
+
+      await expect(service.approveUnpublish('ds-1', 'task-1', user)).rejects.toThrow('build failed');
+
+      expect(mockDatePeriodsOnUnpublish).toHaveBeenCalledWith('ds-1', 'pub-1');
     });
 
     it('does not build the cube when the transaction fails', async () => {
