@@ -44,6 +44,8 @@ const DS_UNEMP = '66666666-6666-4666-8666-666666666667';
 const DS_CLINICS = '66666666-6666-4666-8666-666666666668';
 const DS_ADMISSIONS = '66666666-6666-4666-8666-666666666669';
 const DS_WARDS = '66666666-6666-4666-8666-66666666666a';
+// found today by one filter value for "diabetes Cardiff and Vale", after DS_WARDS, and also matching by parts
+const DS_BEDS = '66666666-6666-4666-8666-66666666666b';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -67,7 +69,11 @@ const areaRows: LookupRow[] = [
   ...bilingual('W2', 'Ynys Môn', 'Ynys Môn', 2)
 ];
 const cardiffRows: LookupRow[] = bilingual('W3', 'Cardiff', 'Caerdydd', 1);
-const wardRows: LookupRow[] = bilingual('A1', 'Asthma ward, Cardiff and Vale', "Ward asthma, Caerdydd a'r Fro", 1);
+const wardRows: LookupRow[] = [
+  ...bilingual('A1', 'Asthma ward, Cardiff and Vale', "Ward asthma, Caerdydd a'r Fro", 1),
+  ...bilingual('D1', 'Diabetes ward, Cardiff and Vale', "Ward diabetes, Caerdydd a'r Fro", 2)
+];
+const unitRows: LookupRow[] = bilingual('D1', 'Diabetes unit, Cardiff and Vale', "Uned diabetes, Caerdydd a'r Fro", 1);
 
 const period = (reference: string, en: string, cy: string, dates: Partial<LookupRow>, sortOrder: number) => [
   { reference, description: en, language: 'en' as const, dateType: 'Calendar Year', sortOrder, ...dates },
@@ -306,8 +312,8 @@ describe('Smart search by filter value and year', () => {
         datasetId: DS_WARDS,
         title: { en: 'Hospital wards', cy: 'Wardiau ysbyty' },
         factColumns: [column('WardCode'), column('BoardCode'), ...measureColumns],
-        rowBuilder: (): unknown[] => ['A1', 'W1', 'count', 1, null],
-        rowCount: 1,
+        rowBuilder: (i: number): unknown[] => [i ? 'D1' : 'A1', 'W1', 'count', i + 1, null],
+        rowCount: 2,
         dimensions: [
           {
             factTableColumn: 'WardCode',
@@ -323,6 +329,34 @@ describe('Smart search by filter value and year', () => {
           }
         ],
         publishAt: new Date(Date.now() - 8 * ONE_DAY_MS)
+      },
+      {
+        datasetId: DS_BEDS,
+        title: { en: 'Hospital beds', cy: 'Gwelyau ysbyty' },
+        factColumns: [column('UnitCode'), column('RegisterCode'), column('BoardCode'), ...measureColumns],
+        rowBuilder: (): unknown[] => ['D1', 'D', 'W1', 'count', 1, null],
+        rowCount: 1,
+        dimensions: [
+          {
+            factTableColumn: 'UnitCode',
+            lookupTableId: 'cbcbcbcb-0000-4000-8000-000000000001',
+            name: { en: 'Unit', cy: 'Uned' },
+            lookupRows: unitRows
+          },
+          {
+            factTableColumn: 'RegisterCode',
+            lookupTableId: 'cbcbcbcb-0000-4000-8000-000000000002',
+            name: { en: 'Register', cy: 'Cofrestr' },
+            lookupRows: bilingual('D', 'Diabetes', 'Diabetes', 1)
+          },
+          {
+            factTableColumn: 'BoardCode',
+            lookupTableId: 'cbcbcbcb-0000-4000-8000-000000000003',
+            name: { en: 'Health board', cy: 'Bwrdd iechyd' },
+            lookupRows: healthBoardRows
+          }
+        ],
+        publishAt: new Date(Date.now() - 10 * ONE_DAY_MS)
       }
     ];
     for (const [i, seed] of seeds.entries()) {
@@ -684,7 +718,13 @@ describe('Smart search by filter value and year', () => {
     });
 
     it('keeps every current match in its current order', async () => {
-      for (const keywords of ['population', 'unemployment in Cardiff', 'asthma', 'population Wrexham 2024']) {
+      for (const keywords of [
+        'population',
+        'unemployment in Cardiff',
+        'asthma',
+        'population Wrexham 2024',
+        'diabetes Cardiff and Vale'
+      ]) {
         config.search.dimensions = false;
         const before = (await search(keywords)).body.data.map((r: SearchResultDTO) => r.id);
         config.search.dimensions = true;
@@ -711,12 +751,17 @@ describe('Smart search by filter value and year', () => {
       expect(reasonsOf(hit)).toContain('Year: 2024');
     });
 
-    it('gives no parts to a dataset found only by one filter value', async () => {
+    it('gives no parts to a dataset found by one filter value', async () => {
       // the wards have the health board as a whole value too, but not asthma
       const hit = await hitFor('asthma Cardiff and Vale', DS_WARDS);
 
       expect(hit.found_by).toBe('filter');
       expect(reasonsOf(hit)).toEqual(['Ward: Asthma ward, Cardiff and Vale']);
+
+      // nor to one that also matches by parts, as it keeps its place among the filter value matches
+      const beds = await hitFor('diabetes Cardiff and Vale', DS_BEDS);
+      expect(beds.found_by).toBe('filter');
+      expect(reasonsOf(beds)).toEqual(['Unit: Diabetes unit, Cardiff and Vale']);
     });
 
     it('does not search a revision the site does not show yet', async () => {

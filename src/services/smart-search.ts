@@ -118,25 +118,27 @@ const findMatches =
     const withWords = new Set(words);
     const places = await findPlaceMatches(locale, keywords, withWords);
     const shown = new Set([...words, ...places.ids]);
-    const dimensions = await findDimensionMatchesOrNone(locale, keywords, shown);
+    const filterMatches = await search.filterValues();
+    const filters = [...new Set(filterMatches.map((match) => match.id))].filter((id) => !shown.has(id));
+    // a dataset already found by one filter value keeps its place among those matches, so no match moves
+    const withFilter = new Set(filters);
+    const found = await findDimensionMatchesOrNone(locale, keywords, shown);
+    const dimensions = found.ids.filter((id) => !withFilter.has(id));
 
     // A dataset's whole values first, then its other values while it has fewer than FILTER_MATCHES_PER_DATASET. Whole
     // values come for datasets that didn't match as well, so only those found by words, place or whole values get them.
     const filterValues = new Map<string, FilterMatch[]>();
-    for (const id of [...shown, ...dimensions.ids]) {
-      const parts = dimensions.parts.get(id);
+    for (const id of [...shown, ...dimensions]) {
+      const parts = found.parts.get(id);
       if (parts) filterValues.set(id, [...parts]);
     }
-    const filterMatches = await search.filterValues();
     for (const { id, dimension, column, reference, value } of [...places.values, ...filterMatches]) {
       const values = filterValues.get(id) ?? [];
       const known = values.some((v) => v.column === column && v.reference === reference);
       if (!known && values.length < FILTER_MATCHES_PER_DATASET) values.push({ dimension, column, reference, value });
       filterValues.set(id, values);
     }
-    const found = new Set([...shown, ...dimensions.ids]);
-    const filters = [...new Set(filterMatches.map((match) => match.id))].filter((id) => !found.has(id));
-    return { words, places: places.ids, dimensions: dimensions.ids, filters, filterValues };
+    return { words, places: places.ids, dimensions, filters, filterValues };
   };
 
 const matched = (m: Matches): number => m.words.length + m.places.length + m.dimensions.length + m.filters.length;
