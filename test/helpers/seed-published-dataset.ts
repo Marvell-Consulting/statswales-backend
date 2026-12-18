@@ -52,6 +52,10 @@ export interface LookupRow {
   sortOrder?: number;
   hierarchy?: string | null;
   notes?: string | null;
+  /** For a date dimension: the period's first and last day (YYYY-MM-DD) and its type, such as 'Calendar Year'. */
+  startDate?: string;
+  endDate?: string;
+  dateType?: string;
 }
 
 const LOCALE_FOR_LANG: Record<'en' | 'cy', string> = {
@@ -282,6 +286,9 @@ async function seedDimensions(
       DimensionMetadata.create({ id: dimension.id, language: 'cy-GB', name: name.cy })
     ]);
 
+    const rows = spec.lookupRows ?? [];
+    const hasDates = rows.some((r) => r.startDate);
+
     await cubeDB.query(
       pgformat(
         `CREATE TABLE lookup_tables.%I (
@@ -290,25 +297,25 @@ async function seedDimensions(
            description TEXT,
            hierarchy VARCHAR,
            sort_order INTEGER,
-           notes TEXT
+           notes TEXT${hasDates ? ',\n           start_date DATE,\n           end_date DATE,\n           date_type VARCHAR' : ''}
          );`,
         lookupTableId,
         spec.factTableColumn
       )
     );
 
-    const rows = spec.lookupRows ?? [];
     if (rows.length > 0) {
       const valuesSql = rows
         .map((r) =>
           pgformat(
-            '(%L, %L, %L, %L, %L, %L)',
+            hasDates ? '(%L, %L, %L, %L, %L, %L, %L, %L, %L)' : '(%L, %L, %L, %L, %L, %L)',
             r.reference,
             LOCALE_FOR_LANG[r.language],
             r.description,
             r.hierarchy ?? null,
             r.sortOrder ?? null,
-            r.notes ?? null
+            r.notes ?? null,
+            ...(hasDates ? [r.startDate ?? null, r.endDate ?? null, r.dateType ?? null] : [])
           )
         )
         .join(',');

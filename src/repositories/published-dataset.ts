@@ -453,26 +453,61 @@ export const PublishedDatasetRepository = consumerDataSource.getRepository(Datas
   // Teaching Health Board". Values and names are compared the same way: lower case, without accents, and with any run
   // of punctuation or spaces as one space.
   async placeValueMatches(locale: Locale, names: string[]): Promise<FilterValueMatch[]> {
-    if (names.length === 0) return [];
+    const matches = await this.wholeValueMatches(locale, names);
+    return matches.map(({ text: _text, firstPublishedAt: _firstPublishedAt, ...match }) => match);
+  },
+
+  // placeValueMatches for any text, with each match's text as it was given, so the caller can tell which text it
+  // matched, and when its dataset was first published, so matches from this and yearMatches can be put in one order
+  async wholeValueMatches(locale: Locale, texts: string[]): Promise<WholeValueMatch[]> {
+    if (texts.length === 0) return [];
     const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
-    const comparable = (text: string): string =>
-      `btrim(regexp_replace(lower(unaccent(${text})), '[^[:alnum:]]+', ' ', 'g'))`;
     return getBaseSearchQuery(lang)
       .innerJoin('search_filter_value', 'sfv', 'sfv.revision_id = pr.revision_id AND sfv.language = :lang')
-      .andWhere(
-        `${comparable('sfv.description')} IN (SELECT ${comparable('name')} FROM unnest(CAST(:placeNames AS text[])) AS name)`,
-        { placeNames: names }
+      .innerJoin(
+        '(SELECT unnest(CAST(:texts AS text[])) AS name)',
+        'searched',
+        `${comparable('sfv.description')} = ${comparable('searched.name')}`,
+        { texts }
       )
       .select([
         'd.id AS id',
         'sfv.dimension_name AS dimension',
         'sfv.fact_table_column AS column',
         'sfv.reference AS reference',
-        'sfv.description AS value'
+        'sfv.description AS value',
+        'd.first_published_at AS "firstPublishedAt"'
       ])
+      .addSelect('searched.name', 'text')
       .orderBy('d.first_published_at', 'DESC')
       .addOrderBy('sfv.dimension_name')
       .getRawMany();
+  },
+
+  // The date periods of the datasets the site shows that fall in any of the given years, as copied for search. A
+  // filter's periods are the year-long ones if it has any, and otherwise the first of each year. Each has when its
+  // dataset was first published, as wholeValueMatches does.
+  async yearMatches(locale: Locale, years: number[]): Promise<YearMatch[]> {
+    if (years.length === 0) return [];
+    const lang = locale.includes('en') ? Locale.EnglishGb : Locale.WelshGb;
+    const rows = await getBaseSearchQuery(lang)
+      .innerJoin('search_date_period', 'sdp', 'sdp.revision_id = pr.revision_id AND sdp.language = :lang')
+      .andWhere('sdp.year IN (:...years)', { years })
+      .select([
+        'd.id AS id',
+        'sdp.dimension_name AS dimension',
+        'sdp.fact_table_column AS column',
+        'sdp.reference AS reference',
+        'sdp.description AS value',
+        'sdp.year AS year',
+        'sdp.year_long AS "yearLong"',
+        'd.first_published_at AS "firstPublishedAt"'
+      ])
+      .orderBy('d.first_published_at', 'DESC')
+      .addOrderBy('sdp.dimension_name')
+      .addOrderBy('sdp.year')
+      .getRawMany();
+    return rows.map((row) => ({ ...row, year: Number(row.year) }));
   },
 
   // The embeddings from the given model of the revision each dataset the site shows, in the given language
@@ -777,6 +812,24 @@ export interface FilterValueMatch {
   reference: string;
   value: string;
 }
+
+// A filter value that is the whole of some text, with the text as it was compared
+export interface WholeValueMatch extends FilterValueMatch {
+  text: string;
+  firstPublishedAt: Date | null;
+}
+
+// A date period in a year, and the dataset it belongs to
+export interface YearMatch extends FilterValueMatch {
+  year: number;
+  yearLong: boolean;
+  firstPublishedAt: Date | null;
+}
+
+// SQL to compare text without regard to case, accents or punctuation: lower case, without accents, and with any run of
+// other characters as one space
+const comparable = (text: string): string =>
+  `btrim(regexp_replace(lower(unaccent(${text})), '[^[:alnum:]]+', ' ', 'g'))`;
 
 // The copied filter values of the revisions the site shows, searched as their titles and summaries are: the english
 // configuration for English and simple for Welsh

@@ -34,6 +34,7 @@ import { UnknownException } from '../exceptions/unknown.exception';
 import { validateAndUpload } from './incoming-file-processor';
 import { removeAllDimensions, removeMeasure } from './dimension-processor';
 import { indexOnApproval, indexOnUnpublish } from './search-embeddings';
+import { datePeriodsOnApproval, datePeriodsOnUnpublish } from './search-date-periods';
 import { filterValuesOnApproval, filterValuesOnUnpublish } from './search-filter-values';
 import { wordVectorsOnApproval } from './search-word-vectors';
 import { UserGroupRepository } from '../repositories/user-group';
@@ -386,6 +387,7 @@ export class DatasetService {
     // these log rather than throw if they fail, as search isn't worth blocking a publication for
     await indexOnApproval(revisionId);
     await filterValuesOnApproval(revisionId);
+    await datePeriodsOnApproval(revisionId);
     await wordVectorsOnApproval(revisionId);
     const time = Math.round(performance.now() - start);
     logger.info(`Publication approved, time: ${time}ms`);
@@ -603,6 +605,7 @@ export class DatasetService {
     // throw if they fail.
     await indexOnUnpublish(datasetId, publishedRevision.id);
     await filterValuesOnUnpublish(datasetId, publishedRevision.id);
+    await datePeriodsOnUnpublish(datasetId, publishedRevision.id);
 
     await createAllCubeFiles(datasetId, draftRevision.id, user.id);
 
