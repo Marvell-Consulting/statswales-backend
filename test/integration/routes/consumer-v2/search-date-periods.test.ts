@@ -38,7 +38,13 @@ const year = (reference: string, en: string, cy: string, extra: Partial<LookupRo
 
 const yearRows: LookupRow[] = [
   ...year('2023', '2023', '2023', { startDate: '2023-01-01', endDate: '2023-12-31', sortOrder: 1 }),
-  ...year('2024', '2024', '2024', { startDate: '2024-01-01', endDate: '2024-12-31', sortOrder: 2 })
+  ...year('2024', '2024', '2024', { startDate: '2024-01-01', endDate: '2024-12-31', sortOrder: 2 }),
+  // a period with no description, which is left out
+  ...year('2025', null as unknown as string, null as unknown as string, {
+    startDate: '2025-01-01',
+    endDate: '2025-12-31',
+    sortOrder: 3
+  })
 ];
 
 const placeRows: LookupRow[] = [

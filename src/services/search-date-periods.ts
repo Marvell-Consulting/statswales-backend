@@ -76,7 +76,8 @@ export const periodsToIndex = (rows: DatePeriodRow[]): IndexedPeriod[] => {
   for (const { cube, stored } of LANGUAGES) {
     const rolling = ROLLING_YEAR_LABELS.get(stored) ?? new Set<string>();
     const periods = rows
-      .filter((row) => row.language === cube)
+      // a period with no description or reference can't be shown or matched, so it is left out
+      .filter((row) => row.language === cube && row.description !== null && row.reference !== null)
       .map((row) => ({ row, start: parseDate(row.start_date), end: parseDate(row.end_date) }))
       .filter((p): p is { row: DatePeriodRow; start: Date; end: Date } => p.start !== undefined && p.end !== undefined)
       .map((p) => {
@@ -139,10 +140,11 @@ const readDatePeriodRows = async (revisionId: string, column: string): Promise<D
         `SELECT %I::text AS reference, language, description, start_date::text AS start_date,
                 end_date::text AS end_date, ${names.has('date_type') ? 'date_type' : 'NULL::text AS date_type'}
            FROM %I.%I
-          WHERE start_date IS NOT NULL AND end_date IS NOT NULL`,
+          WHERE start_date IS NOT NULL AND end_date IS NOT NULL AND description IS NOT NULL AND %I IS NOT NULL`,
         referenceColumn,
         revisionId,
-        table
+        table,
+        referenceColumn
       )
     )) as DatePeriodRow[];
   } finally {

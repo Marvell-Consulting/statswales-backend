@@ -99,6 +99,15 @@ describe('periodsToIndex', () => {
     ).toEqual(['cy-GB', 'en-GB']);
   });
 
+  it('leaves out a period with no description or reference, and keeps the rest', () => {
+    const rows = [
+      period('2023', '2023-01-01', '2023-12-31'),
+      { ...period('2024', '2024-01-01', '2024-12-31'), description: null as unknown as string },
+      { ...period('2025', '2025-01-01', '2025-12-31'), reference: null as unknown as string }
+    ];
+    expect(periodsToIndex(rows).map((p) => p.year)).toEqual([2023]);
+  });
+
   it('stores nothing for rows with no dates', () => {
     const rows = [{ ...period('x', '2024-01-01', '2024-12-31'), start_date: null as unknown as string }];
     expect(periodsToIndex(rows)).toEqual([]);
