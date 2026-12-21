@@ -20,9 +20,21 @@ describe('findYears', () => {
     '£2024',
     '2024%',
     '2024+',
-    'tai 2024 neu fwy'
+    'tai 2024 neu fwy',
+    'at least 2000',
+    'at most 2000',
+    'more than 2000',
+    'less than 2000',
+    'fewer than 2000',
+    'o leiaf 2000',
+    'mwy na 2000',
+    'llai na 2000',
+    'tai 2000 neu drosodd'
   ])('does not take a quantity in "%s" for a year', (text) => {
     expect(findYears(text)).toEqual([]);
+  });
+  it.each(['prices up to 2023', 'at 2023', 'than 2023'])('takes the year in "%s"', (text) => {
+    expect(findYears(text).map(({ year }) => year)).toEqual([2023]);
   });
   it('finds a year written with an en dash', () => {
     expect(findYears('pupils 2024\u2013' + '25')).toEqual([{ year: 2024, start: 1, end: 3 }]);

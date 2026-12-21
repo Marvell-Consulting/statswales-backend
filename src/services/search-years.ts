@@ -7,9 +7,23 @@ export interface YearInSearch {
   end: number;
 }
 
-// Words that make a number a quantity ("over 2000", "2024 or more") and not a year, in English and Welsh. To be
-// checked against real searches.
-const QUANTITY_BEFORE = new Set(['over', 'under', 'aged', 'dros']);
+// Words that make a number a quantity ("over 2000", "at least 2000", "2024 or more") and not a year, in English and
+// Welsh. To be checked against real searches. "up to" is not one, as "prices up to 2023" asks for a year.
+const QUANTITY_BEFORE = [
+  ['over'],
+  ['under'],
+  ['aged'],
+  ['at', 'least'],
+  ['at', 'most'],
+  ['more', 'than'],
+  ['less', 'than'],
+  ['fewer', 'than'],
+  ['dros'],
+  ['dan'],
+  ['o', 'leiaf'],
+  ['mwy', 'na'],
+  ['llai', 'na']
+];
 const QUANTITY_AFTER = [
   ['or', 'more'],
   ['or', 'over'],
@@ -20,6 +34,7 @@ const QUANTITY_AFTER = [
   ['plus'],
   ['neu', 'fwy'],
   ['neu', 'lai'],
+  ['neu', 'drosodd'],
   ['a', 'throsodd']
 ];
 
@@ -48,12 +63,12 @@ export const findYears = (keywords: string): YearInSearch[] => {
     }
 
     const last = words[end - 1];
-    const before = words[i - 1]?.text;
+    const before = words.slice(Math.max(0, i - 2), i).map((word) => word.text);
     const after = words.slice(end, end + 2).map((word) => word.text);
     const isQuantity =
       ['£', '$'].includes(keywords[words[i].start - 1]) ||
       ['%', '+'].includes(keywords[last.end]) ||
-      (before !== undefined && QUANTITY_BEFORE.has(before)) ||
+      QUANTITY_BEFORE.some((phrase) => phrase.every((word, j) => before[before.length - phrase.length + j] === word)) ||
       QUANTITY_AFTER.some((phrase) => phrase.every((word, j) => after[j] === word));
     if (!isQuantity) years.push({ year, start: i, end });
     i = end - 1;
