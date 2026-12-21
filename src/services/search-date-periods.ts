@@ -82,6 +82,7 @@ export const periodsToIndex = (rows: DatePeriodRow[]): IndexedPeriod[] => {
       .filter((p): p is { row: DatePeriodRow; start: Date; end: Date } => p.start !== undefined && p.end !== undefined)
       .map((p) => {
         const yearLong = isYearLong(p.start, p.end);
+        // date_type holds the translated label the date table was built with (date-matching.ts), not a YearType code
         const isRolling = yearLong && p.row.date_type !== null && rolling.has(p.row.date_type);
         const year = (isRolling ? p.end : p.start).getUTCFullYear();
         return { ...p, yearLong, year };

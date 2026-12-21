@@ -1,3 +1,8 @@
+import i18next from 'i18next';
+
+import { YearType } from '../../../src/enums/year-type';
+import { DateExtractor } from '../../../src/extractors/date-extractor';
+import { dateDimensionReferenceTableCreator } from '../../../src/services/date-matching';
 import { DatePeriodRow, periodsToIndex } from '../../../src/services/search-date-periods';
 
 const period = (
@@ -47,6 +52,32 @@ describe('periodsToIndex', () => {
   it('stores a Welsh year-ending rolling year under the year it ends in', () => {
     const rows = [period('YE0625', '2024-07-01', '2025-06-30', 'Blwyddyn yn gorffen', 'cy-gb')];
     expect(periodsToIndex(rows)[0].year).toBe(2025);
+  });
+
+  // The date table creator takes its labels from i18next, which loads them in the background
+  beforeAll(async () => {
+    if (!i18next.isInitialized) await new Promise((resolve) => i18next.on('initialized', resolve));
+  });
+
+  // The date type a cube stores is the label the date table is built with, so these build the table as a cube does
+  it.each<[string, DateExtractor, string]>([
+    ['a rolling year format', { type: YearType.Rolling, yearFormat: 'YYYYYY', startDay: 1, startMonth: 7 }, '202425'],
+    ['a year ending code', { type: YearType.Rolling, dateFormat: 'dd/MM/yyyy' }, 'YE30/06/2025']
+  ])('stores a rolling year built from %s under the year it ends in', (_name, extractor, dateCode) => {
+    const rows = dateDimensionReferenceTableCreator(extractor, [{ dateCode }]).map((item) => ({
+      reference: item.dateCode,
+      language: item.lang,
+      description: item.description,
+      start_date: item.start.toISOString().slice(0, 10),
+      end_date: item.end.toISOString().slice(0, 10),
+      date_type: item.type
+    }));
+
+    expect(rows.map((row) => row.language).sort()).toEqual(['cy-gb', 'en-gb']);
+    expect(periodsToIndex(rows).map((p) => [p.language, p.year])).toEqual([
+      ['en-GB', 2025],
+      ['cy-GB', 2025]
+    ]);
   });
 
   it('keeps a calendar year over a rolling year that ends in the same year', () => {
