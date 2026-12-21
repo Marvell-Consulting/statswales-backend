@@ -297,7 +297,10 @@ export const backfillDatePeriods = async ({
       failuresInARow++;
       logger.error(err, `search date periods backfill: could not copy revision ${revisionId}'s`);
       if (failuresInARow >= maxFailuresInARow) {
-        throw new Error(`search date periods backfill: stopped after ${failuresInARow} failures in a row`);
+        throw new Error(
+          `search date periods backfill: stopped after ${failuresInARow} failures in a row, at ${i + 1} of ` +
+            `${revisions.length} revisions (${copied} copied, ${failed} failed, ${removed} removed)`
+        );
       }
     }
     if ((i + 1) % PROGRESS_EVERY === 0) {

@@ -239,7 +239,7 @@ describe('Copying date periods for smart search', () => {
       await ds.query(`ALTER SCHEMA "${REV_BUSES}" RENAME TO "moved-away-buses"`);
       try {
         await expect(backfillDatePeriods({ maxFailuresInARow: 2 })).rejects.toThrow(
-          'stopped after 2 failures in a row'
+          'stopped after 2 failures in a row, at 2 of 2 revisions (0 copied, 2 failed, 0 removed)'
         );
       } finally {
         await ds.query(`ALTER SCHEMA "moved-away-pop" RENAME TO "${REV_POP}"`);
