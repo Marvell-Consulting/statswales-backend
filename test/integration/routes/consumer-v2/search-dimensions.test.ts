@@ -489,6 +489,16 @@ describe('Smart search by filter value and year', () => {
       ]);
     });
 
+    it('matches the same way with a joining word between the parts', async () => {
+      const { ids, parts } = await find('asthma and Cardiff and Vale');
+
+      expect(ids).toContain(DS_ASTHMA);
+      expect(reasons(parts, DS_ASTHMA)).toEqual([
+        'Register: Asthma',
+        'Health board: Cardiff and Vale University Health Board'
+      ]);
+    });
+
     it('matches what is left over by words, with a place and a year', async () => {
       const rank = keywordRank();
       const { ids, parts } = await find('population Wrexham 2024', rank);

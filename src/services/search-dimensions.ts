@@ -115,13 +115,22 @@ export const chooseParts = (candidates: Part[]): Part[] => {
   return taken.sort((a, b) => a.start - b.start);
 };
 
-// The words as typed that no part covers, without small words
-export const restOf = (keywords: string, parts: Span[]): string =>
-  wordsOf(keywords)
-    .filter((_, i) => !parts.some((part) => part.start <= i && i < part.end))
-    .filter((word) => !SMALL_WORDS.has(word.text))
+// Words that join two parts of a search, in English and Welsh
+const JOINING_WORDS = new Set(['and', 'a', 'ac']);
+
+// The words as typed that no part covers, without small words. A joining word next to a part, or at either end of
+// the search, is left out too, so "asthma and Cardiff and Vale" leaves nothing over, as "asthma Cardiff and Vale"
+// does. One between two words left over stays, as it may belong to them.
+export const restOf = (keywords: string, parts: Span[]): string => {
+  const words = wordsOf(keywords);
+  const covered = (i: number): boolean => parts.some((part) => part.start <= i && i < part.end);
+  const joins = (i: number): boolean =>
+    JOINING_WORDS.has(words[i].text) && (i === 0 || i === words.length - 1 || covered(i - 1) || covered(i + 1));
+  return words
+    .filter((word, i) => !covered(i) && !SMALL_WORDS.has(word.text) && !joins(i))
     .map((word) => keywords.slice(word.start, word.end))
     .join(' ');
+};
 
 // The most different rests one search ranks, so a long search can't make many queries
 export const MAX_RESTS = 5;

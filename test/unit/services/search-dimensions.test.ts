@@ -141,4 +141,23 @@ describe('restOf', () => {
       ])
     ).toBe('');
   });
+
+  it('leaves out a joining word next to a part', () => {
+    expect(
+      restOf('asthma and Cardiff and Vale', [
+        { start: 0, end: 1 },
+        { start: 2, end: 5 }
+      ])
+    ).toBe('');
+    expect(restOf('Wrexham and population', [{ start: 0, end: 1 }])).toBe('population');
+    expect(restOf('tai ac Wrecsam', [{ start: 2, end: 3 }])).toBe('tai');
+  });
+
+  it('keeps a joining word between two words left over', () => {
+    expect(restOf('health and safety Wrexham', [{ start: 3, end: 4 }])).toBe('health and safety');
+  });
+
+  it('keeps the word or', () => {
+    expect(restOf('asthma or Wrexham', [{ start: 2, end: 3 }])).toBe('asthma or');
+  });
 });
