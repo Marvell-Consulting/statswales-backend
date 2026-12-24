@@ -13,6 +13,7 @@ import { copyReferenceData, removeReferenceDataCopies, replaceLine } from '../..
 const DATASET_1_TO_22 = '81346d4c-3fb7-4cc1-ab17-f20be07c9b89';
 
 const CARDIFF_PLACE = '22,W06000015,Cardiff,Caerdydd,council,552,2009-01-01';
+const CARDIFF_MAPPING = '552,Cardiff,W06000015,legacy 512-552,code and label,high,';
 const CARDIFF_PAIR = '552,Cardiff,W06000015,legacy 512-552,code and label,high,';
 
 describe('local authority reference data', () => {
@@ -84,9 +85,20 @@ describe('local authority reference data', () => {
     expect(places.find((p) => p.code === 'W06000015')?.legacyCode).toBeNull();
   });
 
+  it('reads optional values that hold only spaces as null', async () => {
+    const dir = copyReferenceData({
+      places: replaceLine(CARDIFF_PLACE, '22,W06000015,Cardiff,Caerdydd,council,  ,2009-01-01'),
+      mappings: replaceLine(CARDIFF_MAPPING, `${CARDIFF_MAPPING}  `)
+    });
+    const { places, mappings } = await readReferenceData(dir);
+    expect(places.find((p) => p.code === 'W06000015')?.legacyCode).toBeNull();
+    expect(mappings.find((m) => m.sourceCode === '552' && m.sourceLabelEN === 'Cardiff')?.onlyForDataset).toBeNull();
+  });
+
   describe('rejects a malformed file', () => {
     it.each([
       ['a missing column', replaceLine(CARDIFF_PLACE, '22,W06000015,Cardiff,Caerdydd,council,552'), /line 24/],
+      ['an extra value', replaceLine(CARDIFF_PLACE, `${CARDIFF_PLACE},extra`), /line 24/],
       [
         'a missing name',
         replaceLine(CARDIFF_PLACE, '22,W06000015,Cardiff,,council,552,2009-01-01'),

@@ -100,7 +100,7 @@ async function readPlaces(dir: string): Promise<ReferencePlaceRow[]> {
       nameCY: values.name_cy,
       sortOrder: parseInt(values.sort_order, 10),
       rowType: values.row_type as ReferencePlaceRowType,
-      legacyCode: values.legacy_code || null,
+      legacyCode: values.legacy_code.trim() || null,
       validFrom: values.valid_from
     };
   });
@@ -119,7 +119,8 @@ async function readMappings(dir: string, codes: Set<string>): Promise<ReferenceP
     if (!codes.has(values.standard_code)) {
       throw new Error(`${at}: standard_code ${values.standard_code} is not in ${PLACES_FILE}`);
     }
-    if (values.only_for_dataset && !isUUID(values.only_for_dataset)) {
+    const dataset = values.only_for_dataset.trim();
+    if (dataset && !isUUID(dataset)) {
       throw new Error(`${at}: only_for_dataset must be a dataset id or empty`);
     }
 
@@ -127,7 +128,7 @@ async function readMappings(dir: string, codes: Set<string>): Promise<ReferenceP
       sourceCode: values.source_code,
       sourceLabelEN: values.source_label_en,
       // lower case, as the database returns it
-      onlyForDataset: values.only_for_dataset.toLowerCase() || null,
+      onlyForDataset: dataset.toLowerCase() || null,
       standardCode: values.standard_code,
       codeFamily: values.code_family,
       matchMethod: values.match_method,
