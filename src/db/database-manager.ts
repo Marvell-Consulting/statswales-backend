@@ -31,6 +31,8 @@ import { RevisionTopic } from '../entities/dataset/revision-topic';
 import { Topic } from '../entities/dataset/topic';
 import { EventLog } from '../entities/event-log';
 import { QueryStore } from '../entities/query-store';
+import { ReferencePlace } from '../entities/reference/reference-place';
+import { ReferencePlaceMapping } from '../entities/reference/reference-place-mapping';
 import { SearchLog } from '../entities/search-log';
 import { Task } from '../entities/task/task';
 import { Organisation } from '../entities/user/organisation';
@@ -59,6 +61,8 @@ const PUBLISHER_ENTITIES: Array<typeof BaseEntity> = [
   OrganisationMetadata,
   Provider,
   ProviderSource,
+  ReferencePlace,
+  ReferencePlaceMapping,
   Revision,
   RevisionMetadata,
   RevisionProvider,
