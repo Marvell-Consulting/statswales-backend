@@ -2,12 +2,14 @@ import { ensureWorkerDataSources } from '../../helpers/reset-database';
 import { copyReferenceData, removeReferenceDataCopies, replaceLine } from '../../helpers/reference-data-files';
 import { dbManager } from '../../../src/db/database-manager';
 import { ReferencePlace1797700000000 } from '../../../src/migrations/1797700000000-reference-place';
+import { SearchFilterValueStandardCode1797800000000 } from '../../../src/migrations/1797800000000-search-filter-value-standard-code';
 import { seedReferencePlaces } from '../../../src/services/reference-places';
 import { uuidV4 } from '../../../src/utils/uuid';
 
 const CARDIFF_PLACE = '22,W06000015,Cardiff,Caerdydd,council,552,2009-01-01';
 const CARDIFF_PAIR = '552,Cardiff,W06000015,legacy 512-552,code and label,high,';
-const TRUNCATE = 'TRUNCATE TABLE reference_place_mapping, reference_place RESTART IDENTITY';
+// CASCADE because copied filter values point to places
+const TRUNCATE = 'TRUNCATE TABLE reference_place_mapping, reference_place RESTART IDENTITY CASCADE';
 
 describe('seedReferencePlaces', () => {
   const ds = () => dbManager.getPublisherDataSource();
@@ -196,6 +198,8 @@ describe('seedReferencePlaces', () => {
     // all inside a transaction that is rolled back, so the other tests keep their tables whatever happens
     await queryRunner.startTransaction();
     try {
+      // the later migration that points to these tables is reverted first, as it would be
+      await new SearchFilterValueStandardCode1797800000000().down(queryRunner);
       await migration.down(queryRunner);
       expect(await tables()).toEqual([]);
       await migration.up(queryRunner);

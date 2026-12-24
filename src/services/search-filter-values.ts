@@ -4,6 +4,7 @@ import { FilterTable, FilterValues } from '../interfaces/filter-table';
 import { logger } from '../utils/logger';
 
 import { getFilters } from './consumer-view';
+import { addStandardCodes, PlacePair } from './place-matching';
 import { REVISIONS_TO_EMBED, shownRevision } from './search-embeddings';
 
 // A copy of each revision's filter values, for smart search's filter value search (SW-1374): a dataset can be found
@@ -63,9 +64,34 @@ const LANGUAGES = [
   { filterTable: 'cy-gb', stored: 'cy-GB' }
 ];
 
+// The pairs of code and label that stand for a standard place. Values are still copied without them, with no standard
+// code, so a mapping that is empty or can't be read is only warned about, so that it gets noticed. A dataset's own
+// pairs come last, so that they win over those for every dataset.
+export const readPlaceMapping = async (): Promise<PlacePair[]> => {
+  try {
+    const pairs = (await dbManager.getPublisherDataSource().query(
+      `SELECT source_code AS "sourceCode", source_label_en AS "sourceLabelEN",
+              only_for_dataset AS "onlyForDataset", standard_code AS "standardCode"
+         FROM reference_place_mapping
+        ORDER BY only_for_dataset NULLS FIRST`
+    )) as PlacePair[];
+    if (pairs.length === 0) {
+      logger.warn(
+        'search filter values: the mapping table is empty, so no standard codes are stored. Run the ' +
+          'seed:local-authorities seeder, then the backfill'
+      );
+    }
+    return pairs;
+  } catch (err) {
+    logger.warn(err as Error, 'search filter values: could not read the mapping, so no standard codes are stored');
+    return [];
+  }
+};
+
 // Copies a revision's filter values, replacing any it had, and returns how many it stored. A revision that has been
-// unpublished is left with none. Throws if the values can't be read, leaving the revision's copies as they were.
-export const copyFilterValues = async (revisionId: string): Promise<number> => {
+// unpublished is left with none. Throws if the values can't be read, leaving the revision's copies as they were. The
+// mapping is read here unless the caller has read it already.
+export const copyFilterValues = async (revisionId: string, mapping?: PlacePair[]): Promise<number> => {
   const ds = dbManager.getPublisherDataSource();
   const revisions = (await ds.query('SELECT dataset_id FROM revision WHERE id = $1', [revisionId])) as {
     dataset_id: string;
@@ -89,6 +115,10 @@ export const copyFilterValues = async (revisionId: string): Promise<number> => {
     }
   }
 
+  // the mapping is read before the transaction, as a failed query inside it would stop the whole copy
+  const pairs = rows.length === 0 ? [] : (mapping ?? (await readPlaceMapping()));
+  const coded = addStandardCodes(rows, pairs, datasetId);
+
   return ds.transaction(async (em) => {
     await em.query('DELETE FROM search_filter_value WHERE revision_id = $1', [revisionId]);
     // unpublishing marks the revision before deleting its copies, so if it is marked now its values must not be
@@ -96,27 +126,30 @@ export const copyFilterValues = async (revisionId: string): Promise<number> => {
     const live = (await em.query('SELECT 1 FROM revision WHERE id = $1 AND unpublished_at IS NULL', [
       revisionId
     ])) as unknown[];
-    if (live.length === 0 || rows.length === 0) return 0;
+    if (live.length === 0 || coded.length === 0) return 0;
 
     const [{ stored }] = (await em.query(
       `WITH inserted AS (
        INSERT INTO search_filter_value
-         (revision_id, language, fact_table_column, dimension_name, reference, description, tsv)
+         (revision_id, language, fact_table_column, dimension_name, reference, description, tsv, standard_code)
        SELECT $1, v.language, v.fact_table_column, v.dimension_name, v.reference, v.description,
               to_tsvector(CASE WHEN v.language = 'en-GB' THEN 'english' ELSE 'simple' END::regconfig,
-                          unaccent(v.description))
-         FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
-           AS v(language, fact_table_column, dimension_name, reference, description)
+                          unaccent(v.description)),
+              -- a place removed since the mapping was read is left out, rather than failing the whole copy
+              (SELECT p.code FROM reference_place p WHERE p.code = v.standard_code)
+         FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
+           AS v(language, fact_table_column, dimension_name, reference, description, standard_code)
        ON CONFLICT DO NOTHING
        RETURNING 1)
        SELECT count(*)::int AS stored FROM inserted`,
       [
         revisionId,
-        rows.map((r) => r.language),
-        rows.map((r) => r.fact_table_column),
-        rows.map((r) => r.dimension_name),
-        rows.map((r) => r.reference),
-        rows.map((r) => r.description)
+        coded.map((r) => r.language),
+        coded.map((r) => r.fact_table_column),
+        coded.map((r) => r.dimension_name),
+        coded.map((r) => r.reference),
+        coded.map((r) => r.description),
+        coded.map((r) => r.standard_code)
       ]
     )) as { stored: number }[];
     return stored;
@@ -184,12 +217,14 @@ export const backfillFilterValues = async ({
   const revisions = ((await ds.query(`${REVISIONS_TO_EMBED} ORDER BY id`)) as { id: string }[]).map((r) => r.id);
   logger.info(`search filter values backfill: ${revisions.length} revisions to copy, ${removed} removed`);
 
+  // read once for the whole run, as it is the same for every revision
+  const mapping = await readPlaceMapping();
   let copied = 0;
   let failed = 0;
   let failuresInARow = 0;
   for (const [i, revisionId] of revisions.entries()) {
     try {
-      await copyFilterValues(revisionId);
+      await copyFilterValues(revisionId, mapping);
       copied++;
       failuresInARow = 0;
     } catch (err) {

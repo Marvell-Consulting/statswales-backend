@@ -13,3 +13,7 @@ was made from the published datasets on 23 December 2026. Its labels are kept as
 
 After changing either file, run `npm run seed:local-authorities`. The tables are made to match the files, so a row
 removed here is removed from the database.
+
+The mapping is applied when filter values are copied for search (`search_filter_value.standard_code`), so after changing
+it, also run `npm run search:backfill-filter-values`. `npm run search:report-local-authorities` lists the columns of
+council codes that hold all 22 councils, some of them, or none because a code disagrees with its label.
