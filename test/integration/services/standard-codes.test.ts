@@ -6,6 +6,7 @@ import { FactTableColumnType } from '../../../src/enums/fact-table-column-type';
 import { GroupRole } from '../../../src/enums/group-role';
 import { SearchFilterValueStandardCode1797800000000 } from '../../../src/migrations/1797800000000-search-filter-value-standard-code';
 import BlobStorage from '../../../src/services/blob-storage';
+import { localAuthorityReport } from '../../../src/services/local-authority-report';
 import { seedReferencePlaces } from '../../../src/services/reference-places';
 import {
   backfillFilterValues,
@@ -232,6 +233,61 @@ describe('standard codes on the copied filter values', () => {
     await expect(backfillFilterValues()).resolves.toMatchObject({ copied: 3, failed: 0 });
 
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  describe('the report', () => {
+    it('counts the columns of the revisions the site shows, as the table has them', async () => {
+      await backfillFilterValues();
+
+      const report = await localAuthorityReport();
+
+      expect(report).toContain('3 of the 3 revisions the site shows have copied filter values');
+      expect(report).toContain(`${DS_AREAS} Area: maps 2 of 22 councils`);
+      expect(report).toContain(`${DS_AREAS} Board: does not map, blanked\n    W06000014 "Cardiff and Vale"`);
+      expect(report).toContain(`${DS_SCOPED} Area: maps 1 of 22 councils`);
+      expect(report).not.toContain(DS_ELSEWHERE);
+      expect(report).not.toContain('MeasureCode');
+    });
+
+    it('leaves out scheduled revisions and datasets the site redirects', async () => {
+      await backfillFilterValues();
+      await ds().query(`UPDATE revision SET publish_at = now() + interval '7 days' WHERE id = $1`, [REV_AREAS]);
+      await ds().query(
+        `UPDATE dataset SET archived_at = now(), replacement_dataset_id = $2, replacement_auto_redirect = TRUE
+         WHERE id = $1`,
+        [DS_SCOPED, DS_ELSEWHERE]
+      );
+
+      try {
+        const report = await localAuthorityReport();
+
+        expect(report).toContain('1 of the 1 revisions the site shows have copied filter values');
+        expect(report).not.toContain(DS_AREAS);
+        expect(report).not.toContain(DS_SCOPED);
+      } finally {
+        await ds().query(`UPDATE revision SET publish_at = now() - interval '1 day' WHERE id = $1`, [REV_AREAS]);
+        await ds().query(
+          `UPDATE dataset SET archived_at = NULL, replacement_dataset_id = NULL, replacement_auto_redirect = FALSE
+           WHERE id = $1`,
+          [DS_SCOPED]
+        );
+      }
+    });
+
+    it('changes nothing', async () => {
+      await copyFilterValues(REV_AREAS);
+      await ds().query('UPDATE search_filter_value SET standard_code = NULL');
+
+      await expect(localAuthorityReport()).resolves.toContain(`${DS_AREAS} Area: not up to date`);
+
+      expect(await standardCodes(REV_AREAS)).toEqual(NO_CODES);
+    });
+
+    it('gives none when the mapping table is empty', async () => {
+      await ds().query('DELETE FROM reference_place_mapping');
+
+      await expect(localAuthorityReport()).resolves.toBeUndefined();
+    });
   });
 
   it('has a migration that can be reverted and run again', async () => {

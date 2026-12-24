@@ -65,7 +65,8 @@ const LANGUAGES = [
 ];
 
 // The pairs of code and label that stand for a standard place. Values are still copied without them, with no standard
-// code, so a mapping that is empty or can't be read is only warned about, so that it gets noticed.
+// code, so a mapping that is empty or can't be read is only warned about, so that it gets noticed. A dataset's own
+// pairs come last, so that they win over those for every dataset.
 export const readPlaceMapping = async (): Promise<PlacePair[]> => {
   try {
     const pairs = (await dbManager.getPublisherDataSource().query(

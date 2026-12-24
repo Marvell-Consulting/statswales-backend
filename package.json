@@ -51,6 +51,8 @@
     "search:backfill-date-periods:js": "node ./dist/jobs/backfill-search-date-periods.js",
     "search:backfill-filter-values": "ts-node ./src/jobs/backfill-search-filter-values.ts",
     "search:backfill-filter-values:js": "node ./dist/jobs/backfill-search-filter-values.js",
+    "search:report-local-authorities": "ts-node ./src/jobs/report-local-authorities.ts",
+    "search:report-local-authorities:js": "node ./dist/jobs/report-local-authorities.js",
     "search:backfill-word-vectors": "ts-node ./src/jobs/backfill-search-word-vectors.ts",
     "search:backfill-word-vectors:js": "node ./dist/jobs/backfill-search-word-vectors.js",
     "init:ci": "typeorm migration:run -d ./dist/db/publisher-source.js && npm run seed:required:js && node ./dist/seeders/tests/seed.js",

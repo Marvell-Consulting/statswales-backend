@@ -43,8 +43,12 @@ npm run search:backfill-embeddings
 # running
 npm run search:backfill-word-vectors
 
-# optional: copy the published datasets' filter values for smart search's filter value search
+# optional: copy the published datasets' filter values for smart search's filter value search. This also stores the
+# standard code of each Welsh local authority, so run seed:required first
 npm run search:backfill-filter-values
+
+# optional: report which of those values map to the Welsh local authorities
+npm run search:report-local-authorities
 ```
 
 ## Running the service
