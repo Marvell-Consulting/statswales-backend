@@ -1,0 +1,24 @@
+sort_order,code,name_en,name_cy,row_type,legacy_code,valid_from
+0,W92000004,Wales,Cymru,total,596,2009-01-01
+1,W06000001,Isle of Anglesey,Ynys Môn,council,512,2009-01-01
+2,W06000002,Gwynedd,Gwynedd,council,514,2009-01-01
+3,W06000003,Conwy,Conwy,council,516,2009-01-01
+4,W06000004,Denbighshire,Sir Ddinbych,council,518,2009-01-01
+5,W06000005,Flintshire,Sir y Fflint,council,520,2009-01-01
+6,W06000006,Wrexham,Wrecsam,council,522,2009-01-01
+7,W06000023,Powys,Powys,council,524,2009-06-01
+8,W06000008,Ceredigion,Ceredigion,council,526,2009-01-01
+9,W06000009,Pembrokeshire,Sir Benfro,council,528,2009-01-01
+10,W06000010,Carmarthenshire,Sir Gaerfyrddin,council,530,2009-01-01
+11,W06000011,Swansea,Abertawe,council,532,2009-01-01
+12,W06000012,Neath Port Talbot,Castell-nedd Port Talbot,council,534,2009-01-01
+13,W06000013,Bridgend,Pen-y-bont ar Ogwr,council,536,2009-01-01
+14,W06000014,Vale of Glamorgan,Bro Morgannwg,council,538,2013-01-01
+15,W06000016,Rhondda Cynon Taf,Rhondda Cynon Taf,council,540,2010-01-01
+16,W06000024,Merthyr Tydfil,Merthyr Tudful,council,542,2009-06-01
+17,W06000018,Caerphilly,Caerffili,council,544,2009-01-01
+18,W06000019,Blaenau Gwent,Blaenau Gwent,council,545,2009-01-01
+19,W06000020,Torfaen,Tor-faen,council,546,2009-01-01
+20,W06000021,Monmouthshire,Sir Fynwy,council,548,2009-01-01
+21,W06000022,Newport,Casnewydd,council,550,2009-01-01
+22,W06000015,Cardiff,Caerdydd,council,552,2009-01-01
